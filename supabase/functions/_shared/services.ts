@@ -4,15 +4,15 @@
 // y no pueden importar del bundle de Vite (alias "@/..." no resuelve fuera de Vite).
 // Si un servicio no aparece aquí, el correo lo lista sin precio y no rompe el total.
 const PRICES: Record<string, number> = {
-  "Desvanecido": 100,
+  "Desvanecido": 120,
   "Desvanecido + Lavado de Auto": 230,
-  "Corte Normal": 100,
-  "Corte a Tijera": 100,
+  "Corte Normal": 120,
+  "Corte a Tijera": 120,
   "Delineado de Barba": 50,
   "Desvanecido de Barba": 35,
   "Pigmentación": 30,
   "Afeitado con Navaja": 40,
-  "Limpieza de Ceja": 20,
+  "Limpieza de Ceja": 30,
 };
 
 export type PricedService = { name: string; price: number | null };

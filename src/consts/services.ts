@@ -9,7 +9,7 @@ export const services: Service[] = [
   {
     name: "Desvanecido",
     description: "Corte degradado progresivo desde la parte superior hacia los lados y la nuca.",
-    price: 100,
+    price: 120,
     duration: "1 hora",
     image: "/images/services/desvanecido.jpg",
   },
@@ -24,14 +24,14 @@ export const services: Service[] = [
   {
     name: "Corte Normal",
     description: "Corte tradicional clásico, limpio y profesional.",
-    price: 100,
+    price: 120,
     duration: "1 hora",
     image: "/images/services/corte-normal.jpg",
   },
   {
     name: "Corte a Tijera",
     description: "Corte artesanal realizado completamente con tijeras para un acabado natural.",
-    price: 100,
+    price: 120,
     duration: "1 hora",
     image: "/images/services/corte-tijera.jpg",
   },
@@ -66,7 +66,7 @@ export const services: Service[] = [
   {
     name: "Limpieza de Ceja",
     description: "Perfilado y limpieza profesional de cejas.",
-    price: 20,
+    price: 30,
     duration: "10 min",
     image: "/images/services/limpieza-ceja.jpg",
   },
