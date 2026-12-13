@@ -60,57 +60,12 @@ const adminAccessError = (status: number | undefined, unauthorizedMessage: strin
   return "No se pudo verificar el acceso. Inténtalo de nuevo.";
 };
 
-const parseTime12hTo24 = (timeStr: string) => {
-  const match = timeStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
-  if (!match) return { hour: 0, minute: 0 };
-  const [, hh, mm, period] = match;
-  let hour = parseInt(hh, 10);
-  const minute = parseInt(mm, 10);
-  const p = period.toUpperCase();
-  if (p === "AM" && hour === 12) hour = 0;
-  if (p === "PM" && hour !== 12) hour += 12;
-  return { hour, minute };
-};
-
-const buildEventFromReservation = (r: DbReservation) => {
-  const [year, month, day] = r.date.split("-").map(Number);
-  const { hour, minute } = parseTime12hTo24(r.time);
-  const startDateTime = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00`;
-  const end = new Date(year, month - 1, day, hour, minute);
-  end.setMinutes(end.getMinutes() + 60);
-  const endDateTime = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}T${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}:00`;
-  const servicesText = Array.isArray(r.services) ? r.services.join(", ") : "";
-  return {
-    summary: `Cita: ${servicesText}`,
-    description: `Cliente: ${r.customer_name}\nTeléfono: ${r.phone || ""}`,
-    start: { dateTime: startDateTime, timeZone: "America/Mexico_City" },
-    end: { dateTime: endDateTime, timeZone: "America/Mexico_City" },
-  };
-};
-
 const getDayBounds = (dateStr: string) => {
   const [y, m, d] = dateStr.split("-").map(Number);
   return {
     timeMin: new Date(y, m - 1, d, 0, 0, 0).toISOString(),
     timeMax: new Date(y, m - 1, d, 23, 59, 59).toISOString(),
   };
-};
-
-const eventsMatchReservation = (event: Appointment, r: DbReservation) => {
-  if (!event?.start?.dateTime || !event?.end?.dateTime) return false;
-  const eventStart = new Date(event.start.dateTime);
-  const eventEnd = new Date(event.end.dateTime);
-  const [y, m, d] = r.date.split("-").map(Number);
-  const { hour, minute } = parseTime12hTo24(r.time);
-  const rStart = new Date(y, m - 1, d, hour, minute, 0);
-  const rEnd = new Date(rStart.getTime());
-  rEnd.setMinutes(rEnd.getMinutes() + 60);
-  const overlaps = !(eventEnd <= rStart || eventStart >= rEnd);
-  const desc = event.description || "";
-  const phone = (r.phone || "").toString();
-  const hasClient = desc.includes("Cliente:") && (phone === "" || desc.includes(phone));
-  const summaryOk = typeof event.summary === "string" && event.summary.startsWith("Cita:");
-  return overlaps && (hasClient || summaryOk);
 };
 
 export const AdminPage = () => {
@@ -154,7 +109,7 @@ export const AdminPage = () => {
   const [loadingAppointments, setLoadingAppointments] = useState(false);
   const [deletingAppointment, setDeletingAppointment] = useState<string | null>(null);
   const [isSyncingDbToGoogle, setIsSyncingDbToGoogle] = useState(false);
-  const hasAutoSyncedRef = useRef(false);
+  const lastAutoSyncKeyRef = useRef<string>("");
 
   const closeAdminSession = useCallback((expiredMessage?: string) => {
     clearStoredAdminSession();
@@ -525,83 +480,94 @@ export const AdminPage = () => {
     }
   }, [isAuthenticated, isLinked, isLoadingLink, loadGoogleAppointments]);
 
-  const fetchGoogleEventsForDate = async (dateStr: string): Promise<Appointment[]> => {
-    const { timeMin, timeMax } = getDayBounds(dateStr);
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${session?.access_token || import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-      },
-      body: JSON.stringify({ action: "get_events", timeMin, timeMax, timeZone: "America/Mexico_City" }),
-    });
-    if (!response.ok) {
-      const err = (await response.json()) as { error?: string; message?: string };
-      throw new Error(typeof err.error === "string" ? err.error : err.message || "Error al obtener eventos");
-    }
-    const payload = (await response.json()) as { events?: Appointment[]; items?: Appointment[] };
-    const list = payload.events ?? payload.items;
-    return Array.isArray(list) ? list : [];
-  };
+  const syncDbReservationsToGoogle = useCallback(
+    async (options?: { silent?: boolean; targetDate?: string; targetMode?: DateFilterMode }) => {
+      if (!adminSession) return;
+      const silent = Boolean(options?.silent);
+      const mode = options?.targetMode ?? dateMode;
+      const date = options?.targetDate ?? selectedDate;
 
-  const syncDbReservationsToGoogle = async () => {
-    const targetReservations = dbReservations.filter(r => r.date === selectedDate && (r.status || "confirmed") === "confirmed");
-    if (targetReservations.length === 0) {
-      toast.warning({ text: "Sin reservas", description: "No hay reservas para sincronizar en esta fecha." });
-      return;
-    }
-    setIsSyncingDbToGoogle(true);
-    try {
-      let googleEvents: Appointment[] = [];
+      setIsSyncingDbToGoogle(true);
       try {
-        googleEvents = await fetchGoogleEventsForDate(selectedDate);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("ADMIN_REAUTH_REQUIRED") || msg.includes("No hay administrador")) {
-          toast.error({ text: "Conecta Google", description: "Vincula una cuenta de Google Calendar en la pestaña Google Calendar." });
+        const body =
+          mode === "upcoming"
+            ? { action: "sync_calendar", token: adminSession, mode: "upcoming", fromDate: toLocalDateKey(new Date()) }
+            : { action: "sync_calendar", token: adminSession, mode: "day", date };
+
+        const { data, error } = await supabase.functions.invoke<{
+          ok: boolean;
+          linked: boolean;
+          created: number;
+          deleted: number;
+          error?: string;
+        }>("admin-reservations", { body });
+
+        if (adminResponseStatus(error) === 401) {
+          handleSessionExpired();
           return;
         }
-        throw err;
+        if (error || !data) throw error ?? new Error("Respuesta vacía");
+
+        if (!data.linked || data.error === "ADMIN_REAUTH_REQUIRED") {
+          if (!silent) {
+            toast.error({
+              text: "Conecta Google Calendar",
+              description: "Vincula tu cuenta de Google en la pestaña Calendar para sincronizar.",
+            });
+          }
+          return;
+        }
+
+        if (data.error) {
+          if (!silent) {
+            toast.error({
+              text: "Error al sincronizar",
+              description: "No se pudo completar la sincronización con Google Calendar.",
+            });
+          }
+          return;
+        }
+
+        const { created = 0, deleted = 0 } = data;
+        if (created > 0 || deleted > 0) {
+          if (isLinked) void loadGoogleAppointments(mode === "day" ? date : undefined);
+          const parts: string[] = [];
+          if (created > 0) parts.push(`${created} agregada(s)`);
+          if (deleted > 0) parts.push(`${deleted} eliminada(s)`);
+          toast.success({
+            text: "Google Calendar sincronizado",
+            description: parts.join(" · "),
+          });
+        } else if (!silent) {
+          toast.success({
+            text: "Todo sincronizado",
+            description: "Google Calendar ya está al día con tus citas.",
+          });
+        }
+      } catch (error) {
+        console.error("Error al sincronizar BD -> Google:", error);
+        if (!silent) {
+          toast.error({
+            text: "Error al sincronizar",
+            description: "Revisa la conexión con Google o intenta más tarde.",
+          });
+        }
+      } finally {
+        setIsSyncingDbToGoogle(false);
       }
+    },
+    [adminSession, dateMode, handleSessionExpired, isLinked, loadGoogleAppointments, selectedDate],
+  );
 
-      let created = 0;
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      for (const r of targetReservations) {
-        if (googleEvents.some(ev => eventsMatchReservation(ev, r))) continue;
-        const resp = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${session?.access_token || import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-          },
-          body: JSON.stringify({ action: "create_event", event_data: buildEventFromReservation(r) }),
-        });
-        if (resp.ok) created += 1;
-      }
-
-      toast.success({
-        text: "Sincronización completada",
-        description: created > 0 ? `Se crearon ${created} evento(s) en Google Calendar.` : "Todo ya estaba sincronizado.",
-      });
-      if (created > 0) void loadGoogleAppointments();
-    } catch (error) {
-      console.error("Error al sincronizar BD -> Google:", error);
-      toast.error({ text: "Error al sincronizar", description: "Revisa la conexión con Google o intenta más tarde." });
-    } finally {
-      setIsSyncingDbToGoogle(false);
-    }
-  };
-
-  // Auto-sincronizar una sola vez al entrar con Google vinculado
+  // Auto-sincroniza en segundo plano al abrir el panel o cambiar de día/filtro
+  // (también limpia eventos eliminados incluso cuando quedan 0 citas en la fecha).
   useEffect(() => {
-    if (!isAuthenticated || !isLinked || isLoadingLink || hasAutoSyncedRef.current || dbReservations.length === 0) return;
-    hasAutoSyncedRef.current = true;
-  }, [isAuthenticated, isLinked, isLoadingLink, dbReservations.length]);
+    if (!isAuthenticated || !adminSession) return;
+    const syncKey = dateMode === "upcoming" ? `upcoming:${toLocalDateKey(new Date())}` : `day:${selectedDate}`;
+    if (lastAutoSyncKeyRef.current === syncKey) return;
+    lastAutoSyncKeyRef.current = syncKey;
+    void syncDbReservationsToGoogle({ silent: true, targetDate: selectedDate, targetMode: dateMode });
+  }, [isAuthenticated, adminSession, dateMode, selectedDate, syncDbReservationsToGoogle]);
 
   const handleCodeSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -679,7 +645,11 @@ export const AdminPage = () => {
 
     setDeletingDbReservation(reservationId);
     try {
-      const { data, error } = await supabase.functions.invoke<{ deleted: boolean }>("admin-reservations", {
+      const { data, error } = await supabase.functions.invoke<{
+        deleted: boolean;
+        calendarDeleted?: boolean;
+        calendarError?: string;
+      }>("admin-reservations", {
         body: { action: "delete", token: adminSession, reservationId: String(reservationId) },
       });
       if (adminResponseStatus(error) === 401) {
@@ -689,8 +659,27 @@ export const AdminPage = () => {
       if (error || !data) throw error ?? new Error("Respuesta vacía");
 
       setDbReservations(previous => previous.filter(reservation => reservation.id !== reservationId));
+      if (isLinked) {
+        void loadGoogleAppointments();
+      }
+
       if (data.deleted) {
-        toast.success({ text: "Reserva eliminada", description: "El horario quedó libre en el formulario." });
+        if (data.calendarDeleted) {
+          toast.success({
+            text: "Cita eliminada",
+            description: "Se borró de tus citas y también de Google Calendar.",
+          });
+        } else if (data.calendarError) {
+          toast.warning({
+            text: "Cita eliminada en el sistema",
+            description: "El horario quedó libre, pero no se pudo borrar en Google Calendar. Revisa la pestaña Calendar.",
+          });
+        } else {
+          toast.success({
+            text: "Reserva eliminada",
+            description: "El horario quedó libre en el formulario.",
+          });
+        }
       } else {
         toast.warning({ text: "La reserva ya no existe", description: "La lista de citas se actualizó." });
       }
@@ -1010,14 +999,16 @@ export const AdminPage = () => {
               dateMode={dateMode}
               reservations={dbReservations}
               isLoading={loadingDbReservations}
-              isLinked={isLinked}
               isSyncingGoogle={isSyncingDbToGoogle}
               attendingId={attendingDbReservation}
               deletingId={deletingDbReservation}
               onSelectDate={date => setSelectedDate(date)}
               onSelectMode={mode => setDateMode(mode)}
-              onRefresh={() => void loadDbReservations()}
-              onSyncGoogle={() => void syncDbReservationsToGoogle()}
+              onRefresh={() => {
+                void loadDbReservations();
+                void syncDbReservationsToGoogle({ silent: true });
+              }}
+              onSyncGoogle={() => void syncDbReservationsToGoogle({ silent: false })}
               onMarkAttended={reservation => void markDbReservationAttended(reservation)}
               onDelete={id => void deleteDbReservation(id)}
             />

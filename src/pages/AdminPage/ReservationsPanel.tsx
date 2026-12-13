@@ -28,7 +28,6 @@ interface ReservationsPanelProps {
   dateMode: DateFilterMode;
   reservations: DbReservation[];
   isLoading: boolean;
-  isLinked: boolean;
   isSyncingGoogle: boolean;
   attendingId: string | number | null;
   deletingId: string | number | null;
@@ -45,7 +44,6 @@ export const ReservationsPanel = ({
   dateMode,
   reservations,
   isLoading,
-  isLinked,
   isSyncingGoogle,
   attendingId,
   deletingId,
@@ -173,20 +171,18 @@ export const ReservationsPanel = ({
                 <span className="ml-1.5 text-xs sm:hidden">Actualizar</span>
               </Button>
 
-              {dateMode === "day" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={onSyncGoogle}
-                  disabled={isSyncingGoogle || !isLinked}
-                  title={isLinked ? "Sincronizar citas del día a Google Calendar" : "Vincula Google Calendar en la pestaña Google Calendar"}
-                  className="h-10 flex-1 cursor-pointer border-white/10 bg-[#121216] text-xs font-semibold text-gray-200 hover:border-neon-green hover:bg-[#19191f] hover:text-neon-green disabled:opacity-40 sm:flex-none"
-                >
-                  {isSyncingGoogle ? <RefreshCw className="mr-1.5 size-3.5 animate-spin" /> : null}
-                  Sincronizar Google
-                </Button>
-              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onSyncGoogle}
+                disabled={isSyncingGoogle}
+                title="Sincronizar citas (altas y eliminaciones) con Google Calendar"
+                className="h-10 flex-1 cursor-pointer border-white/10 bg-[#121216] text-xs font-semibold text-gray-200 hover:border-neon-green hover:bg-[#19191f] hover:text-neon-green disabled:opacity-40 sm:flex-none"
+              >
+                {isSyncingGoogle ? <RefreshCw className="mr-1.5 size-3.5 animate-spin" /> : null}
+                Sincronizar Google
+              </Button>
             </div>
           </div>
         </div>
