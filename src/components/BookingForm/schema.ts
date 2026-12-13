@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { CLOSED_DATES } from "@/consts/schedule";
 import { suggestEmailFix } from "@/lib/emailTypos";
+import { getCachedScheduleOverrides, isDateClosedWithOverrides } from "@/lib/scheduleOverrides";
 
 const contactFields = {
   email: z
@@ -28,7 +28,7 @@ export const bookingFormSchema = z.object({
   date: z
     .string()
     .min(1, "La fecha es requerida")
-    .refine(val => !CLOSED_DATES.includes(val), {
+    .refine(val => !isDateClosedWithOverrides(val, getCachedScheduleOverrides()), {
       message: "La barbería permanecerá cerrada en esta fecha. Por favor selecciona otro día.",
     }),
   time: z.string().min(1, "La hora es requerida"),

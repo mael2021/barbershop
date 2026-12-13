@@ -21,6 +21,8 @@ export type ScheduleOverridesMap = Record<string, ScheduleOverride>;
 let cachedOverrides: ScheduleOverridesMap = {};
 const listeners = new Set<() => void>();
 
+export const getCachedScheduleOverrides = (): ScheduleOverridesMap => cachedOverrides;
+
 const setOverridesCache = (next: ScheduleOverridesMap) => {
   cachedOverrides = next;
   listeners.forEach(listener => listener());

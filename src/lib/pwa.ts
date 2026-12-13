@@ -8,6 +8,13 @@ export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
 }
 
+declare global {
+  interface Window {
+    __pwaPrompt?: BeforeInstallPromptEvent | null;
+    __pwaPromptTarget?: PwaTarget | null;
+  }
+}
+
 type PwaState = {
   promptEvent: BeforeInstallPromptEvent | null;
   promptTarget: PwaTarget | null;
@@ -24,9 +31,13 @@ const detectStandalone = () => {
 const getCurrentTarget = (): PwaTarget =>
   typeof window !== "undefined" && window.location.pathname.startsWith("/admin") ? "admin" : "main";
 
+// Toma el evento beforeinstallprompt si se disparó antes de que cargara el bundle de React.
 let state: PwaState = {
-  promptEvent: null,
-  promptTarget: null,
+  promptEvent: typeof window !== "undefined" ? (window.__pwaPrompt ?? null) : null,
+  promptTarget:
+    typeof window !== "undefined" && window.__pwaPrompt
+      ? (window.__pwaPromptTarget ?? getCurrentTarget())
+      : null,
   isStandalone: detectStandalone(),
 };
 
@@ -36,15 +47,21 @@ const notify = () => listeners.forEach(listener => listener());
 if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", event => {
     event.preventDefault();
+    const promptEvent = event as BeforeInstallPromptEvent;
+    const target = getCurrentTarget();
+    window.__pwaPrompt = promptEvent;
+    window.__pwaPromptTarget = target;
     state = {
       ...state,
-      promptEvent: event as BeforeInstallPromptEvent,
-      promptTarget: getCurrentTarget(),
+      promptEvent,
+      promptTarget: target,
     };
     notify();
   });
 
   window.addEventListener("appinstalled", () => {
+    window.__pwaPrompt = null;
+    window.__pwaPromptTarget = null;
     state = {
       promptEvent: null,
       promptTarget: null,
@@ -62,22 +79,38 @@ if (typeof window !== "undefined") {
 
 export const registerServiceWorker = () => {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
-  window.addEventListener("load", () => {
+  const register = () => {
     void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
       // Silencioso si el navegador bloquea Service Workers (modo privado o iframe).
     });
-  });
+  };
+  if (document.readyState === "complete") {
+    register();
+  } else {
+    window.addEventListener("load", register, { once: true });
+  }
 };
 
 export const syncPwaHeadMetadata = (target: PwaTarget) => {
   if (typeof document === "undefined") return;
   const isAdmin = target === "admin";
-  const manifest = document.getElementById("pwa-manifest");
+  const expectedManifest = isAdmin ? "/manifest-admin.webmanifest" : "/manifest.webmanifest";
+  const currentManifest = document.getElementById("pwa-manifest");
+
+  // Reemplaza el <link rel="manifest"> solo si cambió de app (/ <-> /admin) para que Chrome lo reevalúe.
+  if (!currentManifest || currentManifest.getAttribute("href") !== expectedManifest) {
+    currentManifest?.remove();
+    const nextManifest = document.createElement("link");
+    nextManifest.id = "pwa-manifest";
+    nextManifest.rel = "manifest";
+    nextManifest.href = expectedManifest;
+    document.head.appendChild(nextManifest);
+  }
+
   const appleIcon = document.getElementById("pwa-apple-icon");
   const appleTitle = document.getElementById("pwa-apple-title");
   const themeColor = document.getElementById("pwa-theme-color");
 
-  manifest?.setAttribute("href", isAdmin ? "/manifest-admin.webmanifest" : "/manifest.webmanifest");
   appleIcon?.setAttribute("href", isAdmin ? "/icons/admin-apple-touch-icon.png" : "/icons/apple-touch-icon.png");
   appleTitle?.setAttribute("content", isAdmin ? "MC Admin" : "Master Cuts");
   themeColor?.setAttribute("content", isAdmin ? "#141419" : "#1a1a1d");
@@ -114,6 +147,8 @@ export const usePwaInstall = (target: PwaTarget) => {
   const triggerNativeInstall = async (): Promise<"accepted" | "dismissed" | "unavailable"> => {
     if (!state.promptEvent || state.promptTarget !== target) return "unavailable";
     const prompt = state.promptEvent;
+    window.__pwaPrompt = null;
+    window.__pwaPromptTarget = null;
     state = { ...state, promptEvent: null, promptTarget: null };
     notify();
 

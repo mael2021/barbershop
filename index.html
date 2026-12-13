@@ -16,17 +16,13 @@
     <meta name="description" content="Sistema de reservaciones para Master Cuts Barbería - Plataforma Bloom desarrollada por IFerretAI" />
     <title>🔥✂️ Master Cuts Barbería | Reservaciones 🔥✂️</title>
     <script>
-      if (window.location.pathname.startsWith("/admin")) {
-        var manifest = document.getElementById("pwa-manifest");
-        var appleIcon = document.getElementById("pwa-apple-icon");
-        var appleTitle = document.getElementById("pwa-apple-title");
-        var themeColor = document.getElementById("pwa-theme-color");
-        if (manifest) manifest.setAttribute("href", "/manifest-admin.webmanifest");
-        if (appleIcon) appleIcon.setAttribute("href", "/icons/admin-apple-touch-icon.png");
-        if (appleTitle) appleTitle.setAttribute("content", "MC Admin");
-        if (themeColor) themeColor.setAttribute("content", "#141419");
-        document.title = "Master Cuts Admin";
-      }
+      window.__pwaPrompt = null;
+      window.__pwaPromptTarget = null;
+      window.addEventListener("beforeinstallprompt", function (e) {
+        e.preventDefault();
+        window.__pwaPrompt = e;
+        window.__pwaPromptTarget = window.location.pathname.startsWith("/admin") ? "admin" : "main";
+      });
     </script>
   </head>
   <body>

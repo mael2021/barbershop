@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/icons/admin-192.png" />
+    <link id="pwa-apple-icon" rel="apple-touch-icon" sizes="180x180" href="/icons/admin-apple-touch-icon.png" />
+    <link id="pwa-manifest" rel="manifest" href="/manifest-admin.webmanifest" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta id="pwa-theme-color" name="theme-color" content="#141419" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta id="pwa-apple-title" name="apple-mobile-web-app-title" content="MC Admin" />
+    <meta name="description" content="Panel de administración de citas, clientes y horarios de Master Cuts Barbería." />
+    <title>Master Cuts Admin</title>
+    <script>
+      window.__pwaPrompt = null;
+      window.__pwaPromptTarget = null;
+      window.addEventListener("beforeinstallprompt", function (e) {
+        e.preventDefault();
+        window.__pwaPrompt = e;
+        window.__pwaPromptTarget = "admin";
+      });
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
