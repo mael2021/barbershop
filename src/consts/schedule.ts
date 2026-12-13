@@ -8,6 +8,8 @@ export const CLOSED_DATES = [
   "2026-11-26",
   "2026-11-27",
   "2026-11-28",
+  "2026-12-25",
+  "2027-01-01",
 ];
 
 interface SpecialSchedule {
@@ -76,6 +78,23 @@ const SUNDAY_10_TO_6_SCHEDULE: SpecialSchedule = {
   slots: SUNDAY_10_TO_6_SLOTS,
 };
 
+// Horario especial de 10:00 AM a 6:00 PM (última cita a las 5:00 PM, citas de 1 hora)
+const EARLY_CLOSE_6PM_SLOTS = [
+  "10:00 AM",
+  "11:00 AM",
+  "12:00 PM",
+  "1:00 PM",
+  "2:00 PM",
+  "3:00 PM",
+  "4:00 PM",
+  "5:00 PM",
+];
+
+const EARLY_CLOSE_6PM_SCHEDULE: SpecialSchedule = {
+  hours: "10:00 AM - 6:00 PM",
+  slots: EARLY_CLOSE_6PM_SLOTS,
+};
+
 // Días con horario distinto al habitual. Sobrescriben el horario del día de la
 // semana (incluidos los domingos, que normalmente están cerrados).
 export const SPECIAL_SCHEDULES: Record<string, SpecialSchedule> = {
@@ -85,6 +104,8 @@ export const SPECIAL_SCHEDULES: Record<string, SpecialSchedule> = {
   "2026-09-23": EARLY_OPENING_SCHEDULE,
   "2026-11-15": SUNDAY_10_TO_6_SCHEDULE,
   "2026-11-22": SUNDAY_10_TO_6_SCHEDULE,
+  "2026-12-24": EARLY_CLOSE_6PM_SCHEDULE,
+  "2026-12-31": EARLY_CLOSE_6PM_SCHEDULE,
 };
 
 // Convierte un Date a la clave YYYY-MM-DD usada en las constantes de arriba

@@ -536,7 +536,15 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
                 </div>
 
                 <div className="space-y-2.5 sm:space-y-4">
-                  {getUpcomingClosedDateGroups().map(group => <ClosedDatesNotice key={group[0]} dates={group} />)}
+                  {(() => {
+                    const closedGroups = getUpcomingClosedDateGroups();
+                    if (closedGroups.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap justify-center gap-2">
+                        {closedGroups.map(group => <ClosedDatesNotice key={group[0]} dates={group} />)}
+                      </div>
+                    );
+                  })()}
 
                   <CalendarComponent
                     value={formData.date}
