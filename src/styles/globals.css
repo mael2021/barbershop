@@ -77,3 +77,24 @@
 .responsive-grid {
   @apply grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4;
 }
+
+@keyframes cta-gentle-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-cta-breathe {
+    animation: cta-gentle-breathe 3.2s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .animate-cta-breathe:hover {
+    animation-play-state: paused;
+  }
+}

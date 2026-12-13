@@ -1,0 +1,48 @@
+{
+  "id": "/",
+  "name": "Master Cuts Barbería",
+  "short_name": "Master Cuts",
+  "description": "Reserva tu cita y lleva tu tarjeta de visitas digital de Master Cuts Barbería.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1a1a1d",
+  "theme_color": "#1a1a1d",
+  "lang": "es-MX",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Mi tarjeta de visitas",
+      "short_name": "Tarjeta",
+      "description": "Abre tus sellos y tu código QR",
+      "url": "/wallet",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

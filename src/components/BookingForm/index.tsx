@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader } from "@/components/ui/card";
 import { Calendar, Clock, User, X, ChevronLeft, ChevronRight, MessageCircle } from "lucide-react";
 import { supabase } from "@/supabase/client";
 import { services, DESVANECIDO_LAVADO_AUTO, DESVANECIDO_LAVADO_AUTO_CALENDAR_COLOR_ID } from "@/consts/services";
@@ -12,15 +12,38 @@ import { ClosedDatesNotice } from "@/components/ClosedDatesNotice";
 import { celebrateBooking } from "@/lib/confetti";
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
 import {
-  CLOSED_DATES,
+  getBaseSlotsForDate,
   getSpecialSchedule,
-  getUpcomingClosedDateGroups,
+  STANDARD_TIME_SLOTS,
   toDateKey,
 } from "@/consts/schedule";
+import {
+  getBlockedTimesForDate,
+  getMergedUpcomingClosedDateGroups,
+  isDateClosedWithOverrides,
+  useScheduleOverrides,
+  type ScheduleOverridesMap,
+} from "@/lib/scheduleOverrides";
 import { ContactFields } from "./ContactFields";
 import { ServicePicker } from "./ServicePicker";
+import { AccountChoice, StampReminderBanner, type PendingSignupContact } from "./AccountChoice";
+import { type AuthMode } from "@/components/AuthPanel";
+import { clearBookingDraft, readBookingDraft, saveBookingDraft } from "./bookingDraft";
 import { forgetBookingContact, rememberBookingContact } from "./rememberedContact";
 import { bookingFormSchema, type BookingFormData } from "./schema";
+import { visitCardEnabled } from "@/consts/features";
+import { fetchProfile, syncAccount, useSession } from "@/lib/auth";
+
+// Horas ocupadas del día. Usa la función get_booked_times (no expone datos personales y
+// funciona igual con sesión o sin ella); si aún no existe en la base, consulta la tabla.
+const fetchBookedTimes = async (date: string): Promise<string[]> => {
+  const { data, error } = await supabase.rpc("get_booked_times", { p_date: date });
+  if (!error) return Array.isArray(data) ? (data as string[]) : [];
+
+  const fallback = await supabase.from("reservations").select("time").eq("date", date).eq("status", "confirmed");
+  if (fallback.error) throw fallback.error;
+  return (fallback.data ?? []).map((row: { time: string }) => row.time);
+};
 
 // Eliminado: interfaz de eventos de Google ya no usada en disponibilidad local
 
@@ -38,6 +61,10 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [availableSlots, setAvailableSlots] = useState<Set<string>>(new Set());
   const [isLoadingSlots, setIsLoadingSlots] = useState(false);
+  const [step4AuthMode, setStep4AuthMode] = useState<AuthMode | null>(null);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(false);
+  const [isVerifyingStep4Session, setIsVerifyingStep4Session] = useState(false);
+  const hasRestoredDraftRef = useRef(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const form = useForm<BookingFormData>({
     resolver: zodResolver(bookingFormSchema),
@@ -53,48 +80,131 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
     },
   });
 
-  const { handleSubmit, setValue, watch, formState: { errors }, trigger, reset } = form;
+  const { handleSubmit, setValue, watch, formState: { errors }, trigger, reset, getValues } = form;
   const formData = watch();
   const currentFields = stepFields[currentStep - 1];
   const isCurrentStepValid = currentFields.every(field => formData[field].length > 0);
+  const { session, isLoading: isSessionLoading, revalidate } = useSession();
+  const { overrides: scheduleOverrides, refresh: refreshScheduleOverrides } = useScheduleOverrides();
+  const accountSession = visitCardEnabled ? session : null;
+  const accountUserId = accountSession?.user.id;
+  const accountEmail = accountSession?.user.email?.toLowerCase();
+  const accountMeta = (accountSession?.user.user_metadata ?? {}) as Record<string, unknown>;
+  const accountMetaName =
+    typeof accountMeta.full_name === "string"
+      ? accountMeta.full_name.trim()
+      : typeof accountMeta.name === "string"
+        ? accountMeta.name.trim()
+        : "";
+  const accountMetaPhone = typeof accountMeta.phone === "string" ? accountMeta.phone.replace(/\D/g, "") : "";
+
+  // Al llegar al paso 4, valida contra Supabase Auth que la sesión guardada siga vigente.
+  useEffect(() => {
+    if (!isOpen || currentStep !== 4 || !visitCardEnabled) {
+      setIsVerifyingStep4Session(false);
+      return;
+    }
+
+    let ignore = false;
+    setIsVerifyingStep4Session(true);
+
+    revalidate()
+      .then(result => {
+        if (ignore) return;
+        if (result.wasInvalidated) {
+          setValue("email", "");
+          setValue("name", "");
+          setValue("phone", "");
+          setValue("rememberContact", false);
+          setStep4AuthMode(null);
+          toast.warning({
+            text: "Tu sesión ya no es válida",
+            description: "Inicia sesión de nuevo o continúa como invitado para terminar tu cita.",
+          });
+        }
+      })
+      .catch(error => console.error("No se pudo validar la sesión:", error))
+      .finally(() => {
+        if (!ignore) setIsVerifyingStep4Session(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [isOpen, currentStep, revalidate, setValue]);
+
+  // Con sesión válida en el paso 4: llena al instante correo, nombre y teléfono sin perder la cita.
+  useEffect(() => {
+    if (!isOpen || currentStep !== 4 || isVerifyingStep4Session || !accountUserId) {
+      setIsLoadingProfile(false);
+      return;
+    }
+    let ignore = false;
+
+    setStep4AuthMode(null);
+    if (accountEmail) setValue("email", accountEmail, { shouldValidate: true });
+    setValue("rememberContact", false);
+
+    // Relleno instantáneo desde metadatos (útil justo después de crear cuenta).
+    if (!getValues("name").trim() && bookingFormSchema.shape.name.safeParse(accountMetaName).success) {
+      setValue("name", accountMetaName, { shouldValidate: true });
+    }
+    if (!getValues("phone").trim() && bookingFormSchema.shape.phone.safeParse(accountMetaPhone).success) {
+      setValue("phone", accountMetaPhone, { shouldValidate: true });
+    }
+
+    void syncAccount();
+    setIsLoadingProfile(true);
+
+    fetchProfile(accountUserId)
+      .then(profile => {
+        if (ignore || !profile) return;
+        const saved = { name: profile.full_name.trim(), phone: profile.phone ?? "" };
+        for (const name of ["name", "phone"] as const) {
+          if (!getValues(name).trim() && bookingFormSchema.shape[name].safeParse(saved[name]).success) {
+            setValue(name, saved[name], { shouldValidate: true });
+          }
+        }
+      })
+      .catch(error => console.error("No se pudo cargar el perfil:", error))
+      .finally(() => {
+        if (!ignore) setIsLoadingProfile(false);
+      });
+
+    return () => { ignore = true; };
+  }, [isOpen, currentStep, isVerifyingStep4Session, accountUserId, accountEmail, accountMetaName, accountMetaPhone, getValues, setValue]);
+
+  // Al volver de confirmar correo, restablecer contraseña o OAuth, retoma la cita en el paso final.
+  useEffect(() => {
+    if (!isOpen) {
+      hasRestoredDraftRef.current = false;
+      return;
+    }
+    if (!visitCardEnabled || hasRestoredDraftRef.current) return;
+    const draft = readBookingDraft();
+    if (!draft) return;
+    hasRestoredDraftRef.current = true;
+    setValue("services", draft.services, { shouldValidate: true });
+    setValue("date", draft.date, { shouldValidate: true });
+    setValue("time", draft.time, { shouldValidate: true });
+    setCurrentStep(stepFields.length);
+  }, [isOpen, setValue]);
 
   useEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
   }, [currentStep]);
 
-  const timeSlots = [
-    "10:00 AM",
-    "11:00 AM",
-    "12:00 PM",
-    "1:00 PM",
-    "2:00 PM",
-    "3:00 PM",
-    "4:00 PM",
-    "5:00 PM",
-    "6:00 PM",
-    "7:00 PM",
-    "8:00 PM",
-  ];
-
-  const sundayTimeSlots = [
-    "11:00 AM",
-    "12:00 PM",
-    "1:00 PM",
-    "2:00 PM",
-    "3:00 PM",
-    "4:00 PM",
-    "5:00 PM",
-  ];
-
-  // Viernes usa horario estándar (10:00 AM - 8:00 PM) => no se requiere arreglo especial
+  // Al abrir el modal, refresca posibles cierres o bloqueos hechos desde /admin.
+  useEffect(() => {
+    if (isOpen) {
+      void refreshScheduleOverrides();
+    }
+  }, [isOpen, refreshScheduleOverrides]);
 
   // Devuelve los horarios que aplican a una fecha concreta (YYYY-MM-DD)
-  const getSlotsForDate = (date: string): string[] => {
-    const specialSchedule = getSpecialSchedule(date);
-    if (specialSchedule) return specialSchedule.slots;
-
-    const selectedDate = new Date(date + "T00:00:00");
-    return selectedDate.getDay() === 0 ? sundayTimeSlots : timeSlots;
+  const getSlotsForDate = (date: string, activeOverrides: ScheduleOverridesMap = scheduleOverrides): string[] => {
+    const hasOpenOverride = Boolean(activeOverrides[date] && !activeOverrides[date].is_closed);
+    return getBaseSlotsForDate(date, hasOpenOverride);
   };
 
   const filterPastTimeSlots = (date: string, availableSlots: Set<string>): Set<string> => {
@@ -181,49 +291,41 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
         rememberContact: false,
       });
       setCurrentStep(1);
+      setStep4AuthMode(null);
     }
   }, [isOpen, reset, setCurrentStep]);
 
-  // Función para verificar disponibilidad consultando la base de datos (sin Google)
-  const checkGoogleCalendarAvailability = async (date: string): Promise<Set<string>> => {
+  // Función para verificar disponibilidad consultando la base de datos y bloqueos del admin
+  const checkGoogleCalendarAvailability = async (
+    date: string,
+    activeOverrides: ScheduleOverridesMap = scheduleOverrides,
+  ): Promise<Set<string>> => {
     try {
-      // Los días con horario especial abren aunque caigan en domingo
-      const specialSchedule = getSpecialSchedule(date);
-      const selectedDate = new Date(date + "T00:00:00");
-      const isSunday = selectedDate.getDay() === 0;
-
-      // Si es domingo sin horario especial, devolver un conjunto vacío (sin horarios disponibles)
-      if (isSunday && !specialSchedule) {
+      // Fechas cerradas (domingos normales, festivos o cerradas desde /admin)
+      if (isDateClosedWithOverrides(date, activeOverrides)) {
         return new Set();
       }
 
-      // Fechas cerradas específicas
-      if (CLOSED_DATES.includes(date)) {
-        return new Set();
-      }
+      const daySlots = getSlotsForDate(date, activeOverrides);
+      const adminBlockedTimes = getBlockedTimesForDate(date, activeOverrides);
 
-      const daySlots = getSlotsForDate(date);
-
-      const { data, error } = await supabase
-        .from("reservations")
-        .select("time, status")
-        .eq("date", date)
-        .eq("status", "confirmed");
-
-      if (error) {
+      let bookedTimes: string[];
+      try {
+        bookedTimes = await fetchBookedTimes(date);
+      } catch (error) {
         console.error("Error al consultar reservas:", error);
-        // Usar el horario del día como respaldo
-        return filterPastTimeSlots(date, new Set(daySlots));
+        const blockedSet = new Set(adminBlockedTimes);
+        return filterPastTimeSlots(date, new Set(daySlots.filter(t => !blockedSet.has(t))));
       }
 
-      const reservedTimes = new Set<string>((data || []).map((r: { time: string }) => r.time));
-      const available = new Set<string>(daySlots.filter((t) => !reservedTimes.has(t)));
+      const reservedTimes = new Set<string>([...bookedTimes, ...adminBlockedTimes]);
+      const available = new Set<string>(daySlots.filter(t => !reservedTimes.has(t)));
 
       return filterPastTimeSlots(date, available);
     } catch (err) {
       console.error("Error al consultar disponibilidad en BD:", err);
-      // Usar el horario del día como respaldo
-      return filterPastTimeSlots(date, new Set(getSlotsForDate(date)));
+      const blockedSet = new Set(getBlockedTimesForDate(date, activeOverrides));
+      return filterPastTimeSlots(date, new Set(getSlotsForDate(date, activeOverrides).filter(t => !blockedSet.has(t))));
     }
   };
 
@@ -233,7 +335,8 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
 
     setIsLoadingSlots(true);
     try {
-      const available = await checkGoogleCalendarAvailability(date);
+      const freshOverrides = await refreshScheduleOverrides();
+      const available = await checkGoogleCalendarAvailability(date, freshOverrides);
       setAvailableSlots(available);
     } catch (error) {
       console.error("Error al cargar horarios disponibles:", error);
@@ -261,15 +364,33 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
     setIsSubmitting(true);
 
     try {
-      // Verificar disponibilidad una última vez antes de crear la reserva
-      const availableSlots = await checkGoogleCalendarAvailability(data.date);
+      // Verificar disponibilidad y bloqueos del admin una última vez antes de crear la reserva
+      const freshOverrides = await refreshScheduleOverrides();
+      const availableSlots = await checkGoogleCalendarAvailability(data.date, freshOverrides);
       if (!availableSlots.has(data.time)) {
         toast.error({
           text: "Horario no disponible",
-          description: "Lo sentimos, este horario ya ha sido reservado. Por favor, selecciona otro horario.",
+          description: isDateClosedWithOverrides(data.date, freshOverrides)
+            ? "Este día fue cerrado para citas. Por favor, selecciona otra fecha."
+            : "Lo sentimos, este horario ya no está disponible. Por favor, selecciona otro horario.",
         });
         setIsSubmitting(false);
         return;
+      }
+
+      // Si tiene sesión iniciada, confirma contra Supabase Auth que siga válida antes de guardar la cita.
+      let verifiedUserId: string | undefined;
+      if (accountUserId) {
+        const validation = await revalidate();
+        if (!validation.session) {
+          handleSignedOut();
+          toast.warning({
+            text: "Tu sesión ya no es válida",
+            description: "Inicia sesión de nuevo o continúa como invitado para confirmar tu cita.",
+          });
+          return;
+        }
+        verifiedUserId = validation.session.user.id;
       }
 
       // Insert into Supabase
@@ -284,6 +405,7 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
             phone: data.phone,
             email: data.email,
             status: "confirmed",
+            ...(verifiedUserId && { user_id: verifiedUserId }),
           },
         ])
         .select("id");
@@ -299,9 +421,15 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
       // Correo de confirmación (Resend). La reserva ya está guardada, así que un fallo
       // aquí no debe romper el flujo: se registra y el recordatorio sigue su curso.
       const reservationId = createdReservations?.[0]?.id;
-      if (data.rememberContact && reservationId) {
+      // Con cuenta actualizamos el perfil (útil cuando el cliente entró con Google y aún no tenía teléfono).
+      if (verifiedUserId) {
+        void supabase
+          .from("profiles")
+          .update({ full_name: data.name.trim(), phone: data.phone })
+          .eq("id", verifiedUserId);
+      } else if (data.rememberContact && reservationId) {
         void rememberBookingContact(data.email, data.phone, reservationId);
-      } else if (!data.rememberContact) {
+      } else {
         forgetBookingContact(data.email);
       }
 
@@ -356,6 +484,7 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
           },
           body: JSON.stringify({
             action: "create_event",
+            reservationId,
             event_data: event,
           }),
         });
@@ -391,11 +520,16 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
         });
       }
 
+      clearBookingDraft();
       celebrateBooking();
 
       toast.success({
         text: "¡Reserva confirmada! 🔥",
-        description: "Tu cita ha sido agendada. ¡Te vemos en Master Cuts!",
+        description: verifiedUserId
+          ? "Al finalizar tu cita, pide a tu barbero que escanee tu QR o registre tu visita para sumar tu sello."
+          : visitCardEnabled
+            ? "Tu cita ha sido agendada. Crea tu cuenta con este correo para sumar el sello de esta visita."
+            : "Tu cita ha sido agendada. ¡Te vemos en Master Cuts!",
       });
 
       onClose();
@@ -420,40 +554,71 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
     window.open(whatsappUrl, '_blank');
   };
 
+  const handleSignedOut = () => {
+    setValue("email", "");
+    setValue("name", "");
+    setValue("phone", "");
+    setValue("rememberContact", false);
+    setStep4AuthMode(null);
+  };
+
+  const handleContinueAsGuestWithContact = (contact: PendingSignupContact) => {
+    if (contact.email) setValue("email", contact.email, { shouldValidate: true });
+    if (contact.name) setValue("name", contact.name, { shouldValidate: true });
+    if (contact.phone) setValue("phone", contact.phone, { shouldValidate: true });
+  };
+
+  const isCheckingStep4Session =
+    visitCardEnabled && currentStep === 4 && (isSessionLoading || (isVerifyingStep4Session && Boolean(accountSession)));
+  const isAuthScreenOpen =
+    visitCardEnabled && currentStep === 4 && !isCheckingStep4Session && !accountSession && step4AuthMode !== null;
+  const hasCompleteAccountContact =
+    Boolean(accountUserId) &&
+    bookingFormSchema.shape.email.safeParse(formData.email).success &&
+    bookingFormSchema.shape.name.safeParse(formData.name).success &&
+    bookingFormSchema.shape.phone.safeParse(formData.phone).success;
+
+  const handleCloseModal = () => {
+    clearBookingDraft();
+    onClose();
+  };
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center bg-black/80 p-2 backdrop-blur-sm [container-name:booking-viewport] [container-type:size] sm:p-4">
-      <Card className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl flex-col overflow-hidden border-gray-600 bg-graffiti-gray sm:max-h-[90dvh]">
+    <div className="fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center bg-[#14151f]/65 p-2 backdrop-blur-md [container-name:booking-viewport] [container-type:size] sm:p-4">
+      <Card className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl flex-col overflow-hidden border-white/15 bg-[#22232c] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)] before:hidden sm:max-h-[90dvh]">
         <form className="flex min-h-0 flex-col" noValidate onSubmit={event => {
           event.preventDefault();
           if (currentStep < stepFields.length) {
             void nextStep();
-          } else if (!isSubmitting) {
+          } else if (!isSubmitting && !isAuthScreenOpen && !isCheckingStep4Session) {
             void handleSubmit(onSubmit)(event);
           }
         }}>
-          <CardHeader className="relative shrink-0 space-y-1 border-b border-gray-600 px-10 py-2 booking-roomy:py-2.5 sm:space-y-1.5 sm:p-6">
+          <CardHeader className="relative shrink-0 space-y-2 border-b border-white/10 px-10 py-3 booking-roomy:py-3.5 sm:space-y-2.5 sm:px-6 sm:py-5">
             <Button
               type="button"
               variant="ghost"
               size="icon"
               aria-label="Cerrar formulario"
-              onClick={onClose}
-              className="absolute top-1 right-1 cursor-pointer text-gray-400 hover:text-white sm:top-4 sm:right-4"
+              onClick={handleCloseModal}
+              className="absolute top-2 right-2 cursor-pointer text-gray-400 hover:bg-white/10 hover:text-white sm:top-4 sm:right-4"
             >
               <X className="h-4 w-4" />
             </Button>
 
-            <CardTitle className="text-center text-xl leading-tight text-white uppercase booking-roomy:text-2xl sm:text-3xl sm:leading-none">Reserva tu cita</CardTitle>
-            <div className="flex items-center gap-2 sm:block">
-              <CardDescription className="shrink-0 text-center text-xs text-white booking-roomy:text-sm sm:text-sm">
+            <h2 className="text-center font-anton text-xl leading-none tracking-wider text-white uppercase booking-roomy:text-2xl sm:text-3xl">
+              Reserva tu cita
+            </h2>
+            <div className="flex items-center gap-3 sm:block">
+              <CardDescription className="shrink-0 text-center text-xs font-medium text-gray-300 booking-roomy:text-sm sm:text-sm">
                 Paso {currentStep} de {stepFields.length}
-                <span className="hidden sm:inline"> - ¡Vamos a que te veas genial!</span>
+                <span className="hidden text-gray-400 sm:inline"> · ¡Vamos a que te veas genial!</span>
               </CardDescription>
-              <div className="h-1.5 w-full rounded-full bg-gray-700 sm:mt-4 sm:h-2">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10 sm:mt-3 sm:h-2">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-spray-orange to-electric-blue transition-all duration-300"
+                  className="h-full rounded-full bg-gradient-to-r from-urban-purple to-spray-orange transition-all duration-300"
                   style={{ width: `${(currentStep / stepFields.length) * 100}%` }}
                 ></div>
               </div>
@@ -537,19 +702,23 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
 
                 <div className="space-y-2.5 sm:space-y-4">
                   {(() => {
-                    const closedGroups = getUpcomingClosedDateGroups();
+                    const closedGroups = getMergedUpcomingClosedDateGroups(scheduleOverrides);
                     if (closedGroups.length === 0) return null;
                     return (
-                      <div className="flex flex-wrap justify-center gap-2">
-                        {closedGroups.map(group => <ClosedDatesNotice key={group[0]} dates={group} />)}
+                      <div className="flex justify-center">
+                        <ClosedDatesNotice groups={closedGroups} />
                       </div>
                     );
                   })()}
 
                   <CalendarComponent
                     value={formData.date}
-                    onChange={(date) => setValue("date", date, { shouldValidate: true })}
+                    onChange={(date) => {
+                      setValue("date", date, { shouldValidate: true });
+                      setValue("time", "");
+                    }}
                     minDate={toDateKey(new Date())}
+                    overrides={scheduleOverrides}
                   />
 
                   {errors.date && <p className="mt-1 text-sm text-red-500">{errors.date.message}</p>}
@@ -590,10 +759,13 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
                       {(() => {
                         // Determinar qué horarios mostrar según el día seleccionado
-                        if (!formData.date) return timeSlots;
+                        if (!formData.date) return STANDARD_TIME_SLOTS;
                         return getSlotsForDate(formData.date);
                       })().map(time => {
                         const isAvailable = availableSlots.has(time);
+                        const isBlockedByAdmin = formData.date
+                          ? getBlockedTimesForDate(formData.date, scheduleOverrides).includes(time)
+                          : false;
                         return (
                           <Button
                             key={time}
@@ -610,7 +782,7 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
                             } h-9 cursor-pointer px-2 transition-all duration-300 booking-roomy:h-10 sm:h-10 sm:px-4`}
                           >
                             {time}
-                            {!isAvailable && " (Ocupado)"}
+                            {!isAvailable && (isBlockedByAdmin ? " (No disp.)" : " (Ocupado)")}
                           </Button>
                         );
                       })}
@@ -622,9 +794,15 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
                       const selectedDate = new Date(formData.date + "T00:00:00");
                       const isSunday = selectedDate.getDay() === 0;
 
-                      // Solo mostrar el botón de WhatsApp en días normales
-                      // (no domingos, días cerrados ni días con horario especial)
-                      if (isSunday || getSpecialSchedule(formData.date) || CLOSED_DATES.includes(formData.date)) return null;
+                      // Solo mostrar el botón de WhatsApp en días normales sin bloqueos
+                      if (
+                        isSunday ||
+                        getSpecialSchedule(formData.date) ||
+                        isDateClosedWithOverrides(formData.date, scheduleOverrides) ||
+                        getBlockedTimesForDate(formData.date, scheduleOverrides).length > 0
+                      ) {
+                        return null;
+                      }
                       
                       return (
                         <div className="mt-3 border-t border-gray-600/30 pt-2 sm:mt-6 sm:pt-4">
@@ -649,10 +827,50 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
             )}
 
             <div hidden={currentStep !== 4}>
-              <ContactFields form={form} isActive={currentStep === 4} />
-              {currentStep === 4 && (
-                <div className="mt-2 booking-roomy:mt-2.5 sm:mt-6">
-                  <BookingSummary services={formData.services} date={formData.date} time={formData.time} />
+              {isCheckingStep4Session ? (
+                <p role="status" className="py-10 text-center text-sm text-gray-300">
+                  Verificando tu sesión…
+                </p>
+              ) : (
+                <div className="space-y-3.5 sm:space-y-4">
+                  {visitCardEnabled && currentStep === 4 && (
+                    <AccountChoice
+                      session={accountSession}
+                      authMode={step4AuthMode}
+                      holderName={formData.name}
+                      holderPhone={formData.phone}
+                      hasCompleteContact={hasCompleteAccountContact}
+                      onAuthModeChange={mode => {
+                        if (mode) saveBookingDraft({ services: formData.services, date: formData.date, time: formData.time });
+                        setStep4AuthMode(mode);
+                      }}
+                      onBeforeRedirect={() => saveBookingDraft({ services: formData.services, date: formData.date, time: formData.time })}
+                      onSignedOut={handleSignedOut}
+                      onContinueAsGuestWithContact={handleContinueAsGuestWithContact}
+                    />
+                  )}
+
+                  {!isAuthScreenOpen && (
+                    <>
+                      {accountUserId ? (
+                        isLoadingProfile && !hasCompleteAccountContact ? (
+                          <p role="status" className="py-4 text-center text-sm text-gray-300">
+                            Cargando tus datos guardados…
+                          </p>
+                        ) : !hasCompleteAccountContact ? (
+                          <ContactFields form={form} isActive={currentStep === 4} lockedEmail={accountEmail} />
+                        ) : null
+                      ) : (
+                        <ContactFields form={form} isActive={currentStep === 4} />
+                      )}
+
+                      {currentStep === 4 && (
+                        <BookingSummary services={formData.services} date={formData.date} time={formData.time} />
+                      )}
+
+                      {visitCardEnabled && currentStep === 4 && accountSession && <StampReminderBanner />}
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -662,7 +880,13 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
             <Button
               type="button"
               variant="outline"
-              onClick={prevStep}
+              onClick={() => {
+                if (isAuthScreenOpen) {
+                  setStep4AuthMode(null);
+                } else {
+                  prevStep();
+                }
+              }}
               disabled={currentStep === 1}
               className="h-11 cursor-pointer border-gray-600 text-gray-300 uppercase hover:border-spray-orange hover:text-spray-orange disabled:opacity-50 booking-roomy:h-12 booking-roomy:text-sm sm:h-10"
             >
@@ -683,18 +907,18 @@ export const BookingForm = ({ isOpen, onClose, preSelectedService, excludedServi
                 Siguiente
                 <ChevronRight className="ml-1 h-4 w-4" />
               </Button>
-            ) : (
+            ) : !isAuthScreenOpen ? (
               <Button
                 key="confirm-booking"
                 type="submit"
-                disabled={!isCurrentStepValid || isSubmitting}
+                disabled={!isCurrentStepValid || isSubmitting || isCheckingStep4Session}
                 className={`h-11 bg-gradient-to-r from-neon-green to-urban-purple font-bold text-white uppercase hover:from-urban-purple hover:to-neon-green disabled:cursor-not-allowed disabled:opacity-50 booking-roomy:h-12 booking-roomy:text-sm sm:h-10 ${
-                  !isCurrentStepValid || isSubmitting ? "opacity-50" : ""
+                  !isCurrentStepValid || isSubmitting || isCheckingStep4Session ? "opacity-50" : ""
                 }`}
               >
                 {isSubmitting ? "Creando cita..." : "Confirmar cita 🔥"}
               </Button>
-            )}
+            ) : null}
           </CardFooter>
         </form>
       </Card>

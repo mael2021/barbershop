@@ -14,7 +14,14 @@ const fields = [
   { name: "phone", label: "Teléfono", autoComplete: "tel-national", placeholder: "Ingresa tu teléfono" },
 ] as const;
 
-export const ContactFields = ({ form, isActive }: { form: UseFormReturn<BookingFormData>; isActive: boolean }) => {
+interface ContactFieldsProps {
+  form: UseFormReturn<BookingFormData>;
+  isActive: boolean;
+  // Correo de la sesión: la cita queda ligada a esa cuenta, así que no se edita.
+  lockedEmail?: string;
+}
+
+export const ContactFields = ({ form, isActive, lockedEmail }: ContactFieldsProps) => {
   const { register, setValue, getValues, watch, formState: { errors } } = form;
   const email = watch("email");
   const [isLookingUp, setIsLookingUp] = useState(false);
@@ -69,8 +76,8 @@ export const ContactFields = ({ form, isActive }: { form: UseFormReturn<BookingF
   }, [getValues, setValue]);
 
   useEffect(() => {
-    if (isActive && !editedEmail.current && !getValues("email").trim()) void lookupContact();
-  }, [getValues, isActive, lookupContact]);
+    if (isActive && !lockedEmail && !editedEmail.current && !getValues("email").trim()) void lookupContact();
+  }, [getValues, isActive, lockedEmail, lookupContact]);
 
   const handleEmailChange = (nextEmail: string) => {
     if (nextEmail.trim().toLowerCase() === email.trim().toLowerCase()) return;
@@ -90,36 +97,47 @@ export const ContactFields = ({ form, isActive }: { form: UseFormReturn<BookingF
   };
 
   return (
-    <div className="animate-fade-in space-y-2 booking-roomy:space-y-2.5 sm:space-y-6">
-      <div className="text-center">
-        <div className="mx-auto mb-4 hidden h-16 w-16 items-center justify-center rounded-full bg-gradient-to-r from-urban-purple to-neon-green sm:flex">
-          <Phone className="h-8 w-8 text-white" />
+    <div className="animate-fade-in space-y-2 booking-roomy:space-y-2.5 sm:space-y-5">
+      {lockedEmail ? (
+        <div>
+          <h3 className="text-sm font-bold text-white uppercase sm:text-base">Completa tus datos</h3>
+          <p className="mt-0.5 text-xs text-gray-300">
+            Se guardarán en tu cuenta para que en tus próximas citas se llenen automáticamente.
+          </p>
         </div>
-        <h3 className="text-base font-bold text-white uppercase booking-roomy:text-lg sm:mb-2 sm:text-2xl">Tus datos</h3>
-      </div>
+      ) : (
+        <div className="text-center">
+          <div className="mx-auto mb-4 hidden h-16 w-16 items-center justify-center rounded-full bg-gradient-to-r from-urban-purple to-neon-green sm:flex">
+            <Phone className="h-8 w-8 text-white" />
+          </div>
+          <h3 className="text-base font-bold text-white uppercase booking-roomy:text-lg sm:mb-2 sm:text-2xl">Tus datos</h3>
+        </div>
+      )}
 
       <div className="space-y-2 booking-roomy:space-y-2.5 sm:space-y-4">
-        <div className="flex flex-col gap-0.5 booking-roomy:gap-1 sm:block">
-          <Label htmlFor="booking-email" className="text-xs font-bold text-white uppercase booking-roomy:text-[0.8125rem] sm:text-sm">Correo electrónico</Label>
-          <Input
-            id="booking-email"
-            type="email"
-            inputMode="email"
-            autoComplete="email"
-            aria-invalid={Boolean(errors.email)}
-            {...register("email", {
-              onChange: event => handleEmailChange(event.target.value),
-              onBlur: event => { void lookupContact(event.target.value); },
-            })}
-            placeholder="Ingresa tu correo"
-            className="h-9 border-gray-600 bg-graffiti-dark px-2 text-white placeholder-gray-400 booking-roomy:h-11 booking-roomy:px-3 sm:h-10 sm:px-3"
-          />
-          {errors.email && <p role="alert" className="mt-1 text-sm text-red-500">{errors.email.message}</p>}
-        </div>
+        {!lockedEmail && (
+          <div className="flex flex-col gap-0.5 booking-roomy:gap-1 sm:block">
+            <Label htmlFor="booking-email" className="text-xs font-bold text-white uppercase booking-roomy:text-[0.8125rem] sm:text-sm">Correo electrónico</Label>
+            <Input
+              id="booking-email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              aria-invalid={Boolean(errors.email)}
+              {...register("email", {
+                onChange: event => handleEmailChange(event.target.value),
+                onBlur: event => { void lookupContact(event.target.value); },
+              })}
+              placeholder="Ingresa tu correo"
+              className="h-10 border-gray-600 bg-graffiti-dark px-2.5 text-base text-white placeholder-gray-400 booking-roomy:h-11 booking-roomy:px-3 sm:h-10 sm:px-3 sm:text-sm"
+            />
+            {errors.email && <p role="alert" className="mt-1 text-sm text-red-500">{errors.email.message}</p>}
+          </div>
+        )}
 
         {isLookingUp && <p role="status" className="text-sm text-gray-300">Buscando tus datos guardados…</p>}
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-1 sm:gap-4">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-4">
           {fields.map(({ name, label, autoComplete, placeholder }) => (
             <div key={name} className="flex min-w-0 flex-col gap-0.5 booking-roomy:gap-1 sm:block">
               <Label htmlFor={`booking-${name}`} className="text-xs font-bold text-white uppercase booking-roomy:text-[0.8125rem] sm:text-sm">{label}</Label>
@@ -127,17 +145,18 @@ export const ContactFields = ({ form, isActive }: { form: UseFormReturn<BookingF
                 id={`booking-${name}`}
                 {...register(name)}
                 type={name === "phone" ? "tel" : "text"}
+                inputMode={name === "phone" ? "numeric" : undefined}
                 autoComplete={autoComplete}
                 placeholder={placeholder}
                 aria-invalid={Boolean(errors[name])}
-                className="h-9 border-gray-600 bg-graffiti-dark px-2 text-white placeholder-gray-400 placeholder:text-xs booking-roomy:h-11 booking-roomy:px-3 booking-roomy:placeholder:text-sm sm:h-10 sm:px-3 sm:placeholder:text-sm"
+                className="h-10 border-gray-600 bg-graffiti-dark px-2.5 text-base text-white placeholder-gray-400 booking-roomy:h-11 booking-roomy:px-3 sm:h-10 sm:px-3 sm:text-sm"
               />
               {errors[name] && <p role="alert" className="mt-1 text-sm text-red-500">{errors[name].message}</p>}
             </div>
           ))}
         </div>
 
-        <label className="relative flex cursor-pointer items-start gap-2 rounded-xl border border-gray-600 bg-graffiti-dark/70 p-2 transition-colors hover:border-spray-orange/70 has-checked:border-spray-orange/70 has-checked:bg-spray-orange/10 booking-roomy:gap-2.5 booking-roomy:p-3 sm:gap-3 sm:p-4">
+        {!lockedEmail && <label className="relative flex cursor-pointer items-start gap-2 rounded-xl border border-gray-600 bg-graffiti-dark/70 p-2 transition-colors hover:border-spray-orange/70 has-checked:border-spray-orange/70 has-checked:bg-spray-orange/10 booking-roomy:gap-2.5 booking-roomy:p-3 sm:gap-3 sm:p-4">
           <input
             type="checkbox"
             {...register("rememberContact")}
@@ -160,7 +179,7 @@ export const ContactFields = ({ form, isActive }: { form: UseFormReturn<BookingF
               <span className="hidden sm:inline">Autocompleta tu correo, nombre y teléfono cuando vuelvas a reservar en este navegador.</span>
             </span>
           </span>
-        </label>
+        </label>}
       </div>
     </div>
   );

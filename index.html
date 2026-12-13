@@ -2,12 +2,32 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+    <link id="pwa-apple-icon" rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <link id="pwa-manifest" rel="manifest" href="/manifest.webmanifest" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta id="pwa-theme-color" name="theme-color" content="#1a1a1d" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta id="pwa-apple-title" name="apple-mobile-web-app-title" content="Master Cuts" />
     <meta name="author" content="IFerretAI" />
     <meta name="copyright" content="© 2024 Bloom - Todos los derechos reservados" />
     <meta name="description" content="Sistema de reservaciones para Master Cuts Barbería - Plataforma Bloom desarrollada por IFerretAI" />
     <title>🔥✂️ Master Cuts Barbería | Reservaciones 🔥✂️</title>
+    <script>
+      if (window.location.pathname.startsWith("/admin")) {
+        var manifest = document.getElementById("pwa-manifest");
+        var appleIcon = document.getElementById("pwa-apple-icon");
+        var appleTitle = document.getElementById("pwa-apple-title");
+        var themeColor = document.getElementById("pwa-theme-color");
+        if (manifest) manifest.setAttribute("href", "/manifest-admin.webmanifest");
+        if (appleIcon) appleIcon.setAttribute("href", "/icons/admin-apple-touch-icon.png");
+        if (appleTitle) appleTitle.setAttribute("content", "MC Admin");
+        if (themeColor) themeColor.setAttribute("content", "#141419");
+        document.title = "Master Cuts Admin";
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

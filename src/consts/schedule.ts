@@ -108,6 +108,44 @@ export const SPECIAL_SCHEDULES: Record<string, SpecialSchedule> = {
   "2026-12-31": EARLY_CLOSE_6PM_SCHEDULE,
 };
 
+export const STANDARD_TIME_SLOTS = [
+  "10:00 AM",
+  "11:00 AM",
+  "12:00 PM",
+  "1:00 PM",
+  "2:00 PM",
+  "3:00 PM",
+  "4:00 PM",
+  "5:00 PM",
+  "6:00 PM",
+  "7:00 PM",
+  "8:00 PM",
+];
+
+export const SUNDAY_TIME_SLOTS = [
+  "11:00 AM",
+  "12:00 PM",
+  "1:00 PM",
+  "2:00 PM",
+  "3:00 PM",
+  "4:00 PM",
+  "5:00 PM",
+];
+
+export const isSundayDate = (date: string) => new Date(date + "T00:00:00").getDay() === 0;
+
+export const getBaseSlotsForDate = (date: string, allowOverriddenSunday = false): string[] => {
+  const specialSchedule = getSpecialSchedule(date);
+  if (specialSchedule) return specialSchedule.slots;
+  if (isSundayDate(date)) return allowOverriddenSunday ? STANDARD_TIME_SLOTS : SUNDAY_TIME_SLOTS;
+  return STANDARD_TIME_SLOTS;
+};
+
+export const isDefaultClosedDate = (date: string): boolean => {
+  if (CLOSED_DATES.includes(date)) return true;
+  return isSundayDate(date) && !getSpecialSchedule(date);
+};
+
 // Convierte un Date a la clave YYYY-MM-DD usada en las constantes de arriba
 export const toDateKey = (date: Date) => {
   const year = date.getFullYear();

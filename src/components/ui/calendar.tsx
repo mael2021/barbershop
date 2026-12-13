@@ -1,16 +1,18 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState, useEffect } from "react";
 import { cn } from "@/lib/utils";
-import { CLOSED_DATES, SPECIAL_SCHEDULES, toDateKey } from "@/consts/schedule";
+import { toDateKey } from "@/consts/schedule";
+import { isDateClosedWithOverrides, type ScheduleOverridesMap } from "@/lib/scheduleOverrides";
 
 interface CalendarProps {
   value?: string;
   onChange?: (date: string) => void;
   minDate?: string;
+  overrides?: ScheduleOverridesMap;
   className?: string;
 }
 
-export const Calendar = ({ value, onChange, minDate, className }: CalendarProps) => {
+export const Calendar = ({ value, onChange, minDate, overrides = {}, className }: CalendarProps) => {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
 
@@ -93,13 +95,9 @@ export const Calendar = ({ value, onChange, minDate, className }: CalendarProps)
     if (!date) return true;
 
     const dateKey = toDateKey(date);
-    const hasSpecialSchedule = Boolean(SPECIAL_SCHEDULES[dateKey]);
 
-    // Deshabilitar domingos, salvo los que tienen horario especial
-    if (date.getDay() === 0 && !hasSpecialSchedule) return true;
-
-    // Deshabilitar fechas cerradas específicas
-    if (CLOSED_DATES.includes(dateKey)) return true;
+    // Deshabilitar días cerrados (fijos, domingos normales o cerrados desde /admin)
+    if (isDateClosedWithOverrides(dateKey, overrides)) return true;
     
     // Verificar fecha mínima si se proporciona
     if (minDate) {
@@ -138,7 +136,7 @@ export const Calendar = ({ value, onChange, minDate, className }: CalendarProps)
   return (
     <div className="flex w-full items-center justify-center sm:py-4">
       <div className={cn(
-        "bg-gradient-to-br from-graffiti-dark/90 to-graffiti-dark/95 backdrop-blur-md border border-gray-600/40 rounded-2xl px-2 py-1.5 sm:p-4 max-w-sm w-full shadow-2xl ring-1 ring-white/5",
+        "bg-[#181922] border border-white/10 rounded-2xl px-2 py-1.5 sm:p-4 max-w-sm w-full shadow-xl ring-1 ring-white/5",
         className
       )}>
         {/* Header del calendario */}
@@ -210,8 +208,8 @@ export const Calendar = ({ value, onChange, minDate, className }: CalendarProps)
                     isToday(date) && !isSameDay(date, selectedDate)
                       ? "bg-gradient-to-r from-neon-green/15 to-urban-purple/15 text-neon-green border-2 border-neon-green/40 shadow-lg"
                       : "",
-                    // Domingos cerrados y fechas cerradas
-                    (date.getDay() === 0 || CLOSED_DATES.includes(toDateKey(date))) &&
+                    // Domingos cerrados y fechas cerradas (fijas o desde /admin)
+                    isDateClosedWithOverrides(toDateKey(date), overrides) &&
                       isDateDisabled(date) &&
                       "bg-red-900/10 text-red-400/50 border border-red-500/20"
                   )}

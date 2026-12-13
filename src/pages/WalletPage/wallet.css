@@ -1,250 +1,355 @@
+/* Página Wallet: misma paleta neutra grafito + blanco/gris + naranja Master Cuts de las páginas principales,
+   con la tarjeta metálica fija en Oro Negro al centro. */
 .wallet {
-  --wallet-background: #101310;
-  --wallet-surface: #191e18;
-  --wallet-soft: #2c3922;
-  --wallet-text: #f6f7ed;
-  --wallet-muted: #a7b0a2;
-  --wallet-accent: #d7fa76;
-  --wallet-on-accent: #1b2516;
-  --wallet-fill: var(--wallet-accent);
-  --card-base: #202c1d;
-  --card-low: #172114;
-  --card-highlight: #41552b;
-  --card-border: #586845;
-  --card-muted: #c3d1b8;
-}
-
-.wallet[data-color="brand"] {
-  --wallet-background: var(--color-graffiti-dark);
-  --wallet-surface: #232126;
-  --wallet-soft: #35283c;
-  --wallet-text: #faf6f3;
-  --wallet-muted: #c1b7c4;
+  --wallet-background: #1a1a1d;
+  --wallet-surface: #252529;
+  --wallet-soft: #31271e;
+  --wallet-text: #ffffff;
+  --wallet-muted: #d1d5db;
   --wallet-accent: var(--color-spray-orange);
-  --wallet-on-accent: #140d1c;
-  --wallet-fill: linear-gradient(110deg, var(--color-urban-purple), var(--color-spray-orange));
-  --card-base: #292234;
-  --card-low: #1c1a21;
-  --card-highlight: #49304b;
-  --card-border: #695368;
-  --card-muted: #d8cadb;
-}
+  --wallet-secondary: var(--color-spray-orange);
+  --wallet-on-accent: #1a1a1a;
+  --wallet-fill: linear-gradient(120deg, var(--color-urban-purple), var(--color-spray-orange));
 
-.wallet[data-color="blue"] {
-  --wallet-background: #0c1119;
-  --wallet-surface: #121b27;
-  --wallet-soft: #183348;
-  --wallet-text: #f1f7ff;
-  --wallet-muted: #a7b8c9;
-  --wallet-accent: var(--color-electric-blue);
-  --wallet-on-accent: #071b26;
-  --card-base: #162a42;
-  --card-low: #0e192b;
-  --card-highlight: #284466;
-  --card-border: #44617d;
-  --card-muted: #bccddd;
-}
+  /* Paleta fija Oro Negro exclusiva de la tarjeta de crédito */
+  --card-accent: #ecc978;
+  --card-on-accent: #18130a;
+  --card-fill: linear-gradient(125deg, #fae8b4, #dfb358 55%, #b5852e);
+  --card-base: #211d16;
+  --card-low: #0e0c09;
+  --card-highlight: #544122;
+  --card-border: #82683b;
+  --card-text: #faf7f0;
+  --card-muted: #d6cbb8;
+  --chip-light: #fdf0c8;
+  --chip-mid: #d9b15f;
+  --chip-dark: #8e6926;
 
-.wallet-brand-swatch {
-  background: linear-gradient(110deg, var(--color-urban-purple), var(--color-spray-orange));
+  background-color: var(--wallet-background);
+  background-image: linear-gradient(155deg, #1d1d21 0%, #242428 48%, #161619 100%);
 }
 
 .wallet-fill {
   background: var(--wallet-fill);
-  color: var(--wallet-on-accent);
+  color: #ffffff;
 }
 
-.wallet-demo-button {
-  background: var(--wallet-surface);
-  color: var(--wallet-accent);
+.wallet-card-fill {
+  background: var(--card-fill);
+  color: var(--card-on-accent);
 }
 
-.wallet-demo-button:enabled {
-  cursor: pointer;
+/* Luz ambiental dorada detrás de la tarjeta Oro Negro */
+.wallet-card-stage {
+  position: relative;
+  perspective: 1500px;
 }
 
-.wallet-demo-button:enabled:hover {
-  background: var(--wallet-soft);
+.wallet-card-stage::before {
+  position: absolute;
+  z-index: 0;
+  inset: -12% 4% -16%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    color-mix(in srgb, var(--card-accent) 22%, transparent),
+    transparent 68%
+  );
+  filter: blur(28px);
+  pointer-events: none;
+  content: "";
 }
 
-.wallet-demo-button:focus-visible {
-  outline: 2px solid var(--wallet-accent);
-  outline-offset: 2px;
+/* Contenedor 3D: ambas caras comparten la misma celda de grid para igualar altura sin cortes */
+.wallet-card-inner {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 720ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
-.wallet-demo-button:disabled {
-  color: var(--wallet-muted);
+.wallet-card-inner[data-flipped="true"] {
+  transform: rotateY(180deg);
 }
 
-.wallet-stamp-card {
+.wallet-card-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.wallet-card-back {
+  transform: rotateY(180deg);
+}
+
+/* Superficie metálica estilo Black Card Oro Negro */
+.wallet-credit-card {
   isolation: isolate;
-  border-color: var(--card-border);
+  border-color: color-mix(in srgb, var(--card-border) 82%, rgb(255 255 255 / 22%));
   background:
-    radial-gradient(ellipse at 92% -8%, var(--card-highlight), transparent 64%),
-    linear-gradient(163deg, rgb(255 255 255 / 8%), transparent 27% 75%, rgb(255 255 255 / 4%)),
-    linear-gradient(125deg, var(--card-base), var(--card-low) 85%);
+    radial-gradient(ellipse 85% 65% at 88% -10%, color-mix(in srgb, var(--card-highlight) 88%, transparent), transparent 62%),
+    radial-gradient(ellipse 70% 55% at 10% 110%, color-mix(in srgb, var(--card-accent) 12%, transparent), transparent 60%),
+    linear-gradient(155deg, rgb(255 255 255 / 9%) 0%, transparent 32%, transparent 68%, rgb(255 255 255 / 4%) 100%),
+    linear-gradient(132deg, var(--card-base) 0%, var(--card-low) 88%);
   box-shadow:
-    inset 0 1px rgb(255 255 255 / 12%),
-    0 22px 42px -24px rgb(0 0 0 / 85%);
+    inset 0 1px 0 rgb(255 255 255 / 20%),
+    inset 0 -1px 0 rgb(0 0 0 / 50%),
+    0 28px 60px -22px rgb(0 0 0 / 82%),
+    0 8px 24px -12px color-mix(in srgb, var(--card-accent) 24%, transparent);
 }
 
-.wallet-stamp-card::before {
+.wallet-credit-card::before {
   position: absolute;
   z-index: -1;
   inset: 0;
   background:
     repeating-radial-gradient(
-      ellipse at 91% -18%,
-      transparent 0 6px,
-      color-mix(in srgb, var(--wallet-accent) 18%, transparent) 7px 7.5px,
-      transparent 8px 12px
+      ellipse at 92% -16%,
+      transparent 0 7px,
+      color-mix(in srgb, var(--card-accent) 13%, transparent) 8px 8.5px,
+      transparent 9px 14px
     ),
-    repeating-linear-gradient(168deg, transparent 0 3px, rgb(255 255 255 / 3%) 4px, transparent 5px 7px);
-  mask-image: linear-gradient(120deg, transparent 36%, black 94%);
+    repeating-linear-gradient(115deg, transparent 0 2px, rgb(255 255 255 / 1.8%) 2.5px, transparent 3.5px 6px);
+  mask-image: linear-gradient(125deg, transparent 22%, black 92%);
   pointer-events: none;
   content: "";
 }
 
-.wallet-stamp-card::after {
+.wallet-credit-card::after {
   position: absolute;
-  inset: 6px;
-  border: 1px solid color-mix(in srgb, var(--card-border) 66%, transparent);
-  border-radius: 1.35rem;
+  inset: 7px;
+  border: 1px solid color-mix(in srgb, var(--card-border) 48%, rgb(255 255 255 / 10%));
+  border-radius: 1.25rem;
   pointer-events: none;
   content: "";
 }
 
+/* Banda magnética del reverso */
+.wallet-magstripe {
+  background:
+    repeating-linear-gradient(90deg, transparent 0 2px, rgb(255 255 255 / 3%) 2px 3px),
+    linear-gradient(180deg, #060608 0%, #16161b 52%, #050507 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 8%),
+    inset 0 -1px 0 rgb(0 0 0 / 70%);
+}
+
+/* Sellos metálicos dorados */
 .wallet-visit-seal {
-  --seal-rim: color-mix(in srgb, var(--card-muted) 36%, var(--card-border));
-  --seal-inner: var(--card-border);
+  --seal-rim: color-mix(in srgb, var(--card-muted) 28%, var(--card-border));
+  --seal-inner: color-mix(in srgb, var(--card-border) 65%, transparent);
   isolation: isolate;
   border: 1px solid var(--seal-rim);
-  background: radial-gradient(circle at 50% 36%, var(--card-base), var(--card-low) 80%);
-  color: color-mix(in srgb, var(--card-muted) 62%, var(--card-border));
+  background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--card-base) 88%, black), var(--card-low) 84%);
+  color: color-mix(in srgb, var(--card-muted) 56%, var(--card-border));
   box-shadow:
-    inset 0 1px 2px rgb(0 0 0 / 36%),
-    0 1px rgb(255 255 255 / 9%);
+    inset 0 2px 4px rgb(0 0 0 / 50%),
+    0 1px 0 rgb(255 255 255 / 10%);
 }
 
-.wallet-visit-seal::before,
-.wallet-visit-seal::after {
+.wallet-visit-seal::before {
   position: absolute;
   z-index: -1;
+  inset: 3px;
+  border: 1px dashed var(--seal-inner);
   border-radius: 50%;
   pointer-events: none;
   content: "";
 }
 
-.wallet-visit-seal::before {
-  inset: 3px;
-  border: 1px dotted var(--seal-rim);
-}
-
-.wallet-visit-seal::after {
-  inset: 7px;
-  border: 1px solid var(--seal-inner);
-}
-
 .wallet-visit-seal[data-reward="true"] {
-  --seal-rim: color-mix(in srgb, var(--wallet-accent) 78%, var(--card-border));
-  --seal-inner: color-mix(in srgb, var(--wallet-accent) 45%, var(--card-border));
-  color: var(--wallet-accent);
+  --seal-rim: color-mix(in srgb, var(--card-accent) 80%, white);
+  --seal-inner: color-mix(in srgb, var(--card-accent) 50%, transparent);
+  color: var(--card-accent);
+  box-shadow:
+    inset 0 1px 4px rgb(0 0 0 / 35%),
+    0 0 14px -4px color-mix(in srgb, var(--card-accent) 45%, transparent);
 }
 
 .wallet-visit-seal[data-earned="true"] {
-  --seal-rim: color-mix(in srgb, var(--wallet-on-accent) 68%, var(--wallet-accent));
-  --seal-inner: color-mix(in srgb, var(--wallet-on-accent) 43%, var(--wallet-accent));
-  border-color: color-mix(in srgb, var(--wallet-accent) 63%, white);
-  background: radial-gradient(circle at 25% 14%, rgb(255 255 255 / 47%), transparent 62%), var(--wallet-fill);
-  color: var(--wallet-on-accent);
+  --seal-rim: color-mix(in srgb, var(--card-on-accent) 55%, var(--card-accent));
+  --seal-inner: color-mix(in srgb, var(--card-on-accent) 32%, transparent);
+  border-color: color-mix(in srgb, var(--card-accent) 72%, white);
+  background: radial-gradient(circle at 28% 18%, rgb(255 255 255 / 48%), transparent 60%), var(--card-fill);
+  color: var(--card-on-accent);
   box-shadow:
-    inset 0 -3px 5px rgb(0 0 0 / 20%),
-    0 3px 8px rgb(0 0 0 / 24%);
+    inset 0 -2px 5px rgb(0 0 0 / 26%),
+    0 4px 12px -2px color-mix(in srgb, var(--card-accent) 42%, transparent);
 }
 
 .wallet-foil-sheen {
   position: absolute;
-  z-index: 1;
-  inset: -35% auto -35% -55%;
-  width: 42%;
+  z-index: 2;
+  inset: -35% auto -35% -60%;
+  width: 44%;
   background: linear-gradient(
     90deg,
     transparent,
-    color-mix(in srgb, var(--wallet-accent) 12%, transparent) 32%,
-    rgb(255 255 255 / 24%) 47%,
-    rgb(255 255 255 / 7%) 62%,
+    color-mix(in srgb, var(--card-accent) 16%, transparent) 30%,
+    rgb(255 255 255 / 26%) 48%,
+    rgb(255 255 255 / 6%) 65%,
     transparent
   );
   opacity: 0;
   pointer-events: none;
 }
 
+.wallet-embossed {
+  text-shadow:
+    0 1px 0 rgb(0 0 0 / 70%),
+    0 -0.5px 0 rgb(255 255 255 / 18%);
+}
+
+/* Brillo metálico animado sobre "Cuts" y el nombre del titular */
+.wallet-metal-text {
+  background-image: linear-gradient(
+    110deg,
+    var(--card-text) 0%,
+    var(--card-text) 34%,
+    #ffffff 48%,
+    var(--card-accent) 56%,
+    var(--card-text) 70%,
+    var(--card-text) 100%
+  );
+  background-size: 260% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+.wallet-brand-motion {
+  display: inline-block;
+  will-change: transform;
+}
+
+.wallet-holder-motion {
+  display: inline-block;
+  will-change: transform, background-position;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wallet-card-inner {
+    transition: none;
+  }
+
+  .wallet-card-inner[data-flipped="true"] {
+    transform: none;
+  }
+
+  .wallet-card-inner[data-flipped="false"] .wallet-card-back {
+    display: none;
+  }
+
+  .wallet-card-inner[data-flipped="true"] .wallet-card-front {
+    display: none;
+  }
+
+  .wallet-card-back {
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .wallet-stamp-card {
-    animation: wallet-card-appear 420ms ease-out both;
+  .wallet-card-stage {
+    animation: wallet-card-appear 460ms ease-out both;
   }
 
   .wallet-foil-sheen {
-    animation: wallet-foil-sweep 970ms 120ms ease-in-out both;
+    animation: wallet-foil-sweep 1050ms 120ms ease-in-out both;
   }
 
   .wallet-stamp-earned {
-    animation: wallet-stamp-press 360ms cubic-bezier(0.2, 0.72, 0.3, 1) both;
+    animation: wallet-stamp-press 380ms cubic-bezier(0.2, 0.72, 0.3, 1) both;
   }
 
   .wallet-reward-confirmed {
     animation: wallet-stamp-press 450ms 100ms ease-out both;
   }
 
-  @media (hover: hover) and (pointer: fine) {
-    .wallet-stamp-card {
-      transition:
-        translate 220ms ease,
-        box-shadow 220ms ease;
-    }
+  .wallet-brand-motion {
+    animation: wallet-brand-float 4.2s ease-in-out infinite;
+  }
 
-    .wallet-stamp-card:hover {
-      translate: 0 -2px;
-      box-shadow:
-        inset 0 1px rgb(255 255 255 / 16%),
-        0 26px 46px -22px rgb(0 0 0 / 85%);
-    }
+  .wallet-holder-motion {
+    animation:
+      wallet-metal-sweep 4.6s ease-in-out infinite,
+      wallet-holder-glide 5.2s ease-in-out infinite;
+  }
+
+  .wallet-cuts-shimmer {
+    animation: wallet-metal-sweep 3.8s ease-in-out infinite;
+  }
+}
+
+@keyframes wallet-brand-float {
+  0%,
+  100% {
+    transform: translateY(0) translateX(0);
+    filter: drop-shadow(0 0 0 transparent);
+  }
+  50% {
+    transform: translateY(-2px) translateX(1.5px);
+    filter: drop-shadow(0 3px 10px color-mix(in srgb, var(--card-accent) 32%, transparent));
+  }
+}
+
+@keyframes wallet-holder-glide {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes wallet-metal-sweep {
+  0% {
+    background-position: 100% 50%;
+  }
+  50% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 100% 50%;
   }
 }
 
 @keyframes wallet-card-appear {
   from {
-    transform: translateY(7px);
-    opacity: 0.75;
+    transform: translateY(10px) scale(0.985);
+    opacity: 0;
   }
   to {
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
     opacity: 1;
   }
 }
 
 @keyframes wallet-foil-sweep {
   0% {
-    transform: translateX(0) skewX(-19deg);
+    transform: translateX(0) skewX(-20deg);
     opacity: 0;
   }
-  33%,
-  66% {
+  30%,
+  65% {
     opacity: 1;
   }
   100% {
-    transform: translateX(410%) skewX(-19deg);
+    transform: translateX(430%) skewX(-20deg);
     opacity: 0;
   }
 }
 
 @keyframes wallet-stamp-press {
   0% {
-    transform: scale(0.83);
+    transform: scale(0.82);
     opacity: 0.55;
   }
   60% {
-    transform: scale(1.055);
+    transform: scale(1.06);
     opacity: 1;
   }
   100% {

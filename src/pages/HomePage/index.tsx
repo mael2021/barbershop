@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { UserRoundPlus } from "lucide-react";
 import {
@@ -10,14 +10,20 @@ import {
   BookingForm,
   InfoSection,
 } from "@/components";
-import { invitationParam, isVisitCardCode } from "@/lib/visitCard";
+import { invitationParam, isVisitCardCode, storeReferralCode } from "@/lib/visitCard";
 import { visitCardEnabled } from "@/consts/features";
+import { hasBookingDraft } from "@/components/BookingForm/bookingDraft";
 
 export const HomePage = () => {
   const [params] = useSearchParams();
   const invitation = params.get(invitationParam);
-  const [isBookingOpen, setIsBookingOpen] = useState<boolean>(false);
+  // Reabre la reserva si el cliente vuelve de iniciar sesión con Google a mitad del proceso.
+  const [isBookingOpen, setIsBookingOpen] = useState<boolean>(() => visitCardEnabled && hasBookingDraft());
   const [selectedService, setSelectedService] = useState<string>("");
+
+  useEffect(() => {
+    if (visitCardEnabled && isVisitCardCode(invitation)) storeReferralCode(invitation);
+  }, [invitation]);
 
   const handleBookingClick = () => {
     setSelectedService("");
@@ -36,7 +42,7 @@ export const HomePage = () => {
 
   return (
     <div className="bg-gradient-to-br from-graffiti-dark via-graffiti-gray to-black px-4">
-      <AnnouncementBanner onBookService={handleBookService} />
+      <AnnouncementBanner />
       {visitCardEnabled && isVisitCardCode(invitation) && (
         <section
           aria-labelledby="received-invitation-title"
@@ -50,7 +56,7 @@ export const HomePage = () => {
               Te invitaron a Master Cuts
             </h2>
             <p className="mt-1 text-sm leading-relaxed text-gray-300">
-              Guarda tu código de invitación de prueba para tu primera visita.
+              Crea tu cuenta al reservar y tu amigo ganará 2 sellos con tu primera visita.
             </p>
             <p className="mt-2 font-mono text-xs break-all text-electric-blue">{invitation}</p>
           </div>

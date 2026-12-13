@@ -1,13 +1,14 @@
 import {
   formatSpecialDate,
-  getUpcomingClosedDateGroups,
   getUpcomingSpecialSchedules,
 } from "@/consts/schedule";
 import { ClosedDatesNotice } from "@/components/ClosedDatesNotice";
+import { getMergedUpcomingClosedDateGroups, useScheduleOverrides } from "@/lib/scheduleOverrides";
 
 export const InfoSection = () => {
+  const { overrides } = useScheduleOverrides();
   const specialSchedules = getUpcomingSpecialSchedules();
-  const closedGroups = getUpcomingClosedDateGroups();
+  const closedGroups = getMergedUpcomingClosedDateGroups(overrides);
 
   return (
     <section className="mx-auto max-w-5xl">
@@ -44,7 +45,7 @@ export const InfoSection = () => {
               ⚡ {formatSpecialDate(date)}: {schedule.hours}
             </p>
           ))}
-          {closedGroups.map(group => <ClosedDatesNotice key={group[0]} dates={group} />)}
+          {closedGroups.length > 0 && <ClosedDatesNotice groups={closedGroups} />}
         </article>
 
         <article className="flex flex-col items-center gap-y-2">

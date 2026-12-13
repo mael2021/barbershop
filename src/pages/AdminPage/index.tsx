@@ -1,37 +1,46 @@
-import { useState, useEffect, useRef } from "react";
-import { FunctionsHttpError, FunctionsRelayError } from "@supabase/supabase-js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+import {
+  ArrowLeft,
+  BarChart3,
+  Calendar,
+  CalendarCheck,
+  CalendarClock,
+  Camera,
+  Eye,
+  EyeOff,
+  Lock,
+  LogOut,
+  QrCode,
+  Scissors,
+  Shield,
+  Users,
+} from "lucide-react";
+import { toast } from "@pheralb/toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Calendar as CalendarComponent } from "@/components/ui/calendar";
-import { supabase } from "@/supabase/client";
+import { InstallAppButton } from "@/components/InstallAppButton";
+import { MasterCutsWordmark } from "@/components/MasterCutsWordmark";
 import { GOOGLE_CALENDAR_SCOPES } from "@/lib/google";
-import { toast } from "@pheralb/toast";
-import { Trash2, Lock, Shield, Calendar, Clock, User, RefreshCw } from "lucide-react";
-
-interface Appointment {
-  id: string;
-  summary: string;
-  start: {
-    dateTime?: string;
-    date?: string;
-  };
-  end: {
-    dateTime?: string;
-    date?: string;
-  };
-  description?: string;
-}
-
-interface DbReservation {
-  id: string | number;
-  date: string;
-  time: string;
-  customer_name: string;
-  phone?: string;
-  services?: string[];
-  status?: string;
-}
+import { stampGoal } from "@/lib/visitCard";
+import { supabase } from "@/supabase/client";
+import { AnalyticsPanel } from "./AnalyticsPanel";
+import { CustomersPanel } from "./CustomersPanel";
+import { GoogleCalendarPanel } from "./GoogleCalendarPanel";
+import { ReservationsPanel } from "./ReservationsPanel";
+import { SchedulePanel } from "./SchedulePanel";
+import { WalletLookup } from "./WalletLookup";
+import {
+  adminResponseStatus,
+  sortReservations,
+  toLocalDateKey,
+  type AdminTab,
+  type Appointment,
+  type CustomerRecord,
+  type DateFilterMode,
+  type DbReservation,
+} from "./types";
 
 const adminSessionKey = "master-cuts:admin-session";
 
@@ -44,42 +53,134 @@ const clearStoredAdminSession = () => {
   }
 };
 
-const adminResponseStatus = (error: unknown) =>
-  error instanceof FunctionsHttpError || error instanceof FunctionsRelayError ? error.context.status : undefined;
-
 const adminAccessError = (status: number | undefined, unauthorizedMessage: string) => {
   if (status === 401) return unauthorizedMessage;
-  if (status === 404) return 'La función admin-reservations aún no está desplegada en Supabase.';
-  if (status === 503) return 'Falta configurar ADMIN_ACCESS_CODE en Supabase.';
-  return 'No se pudo verificar el acceso. Inténtalo de nuevo.';
+  if (status === 404) return "La función admin-reservations aún no está desplegada en Supabase.";
+  if (status === 503) return "Falta configurar ADMIN_ACCESS_CODE en Supabase.";
+  return "No se pudo verificar el acceso. Inténtalo de nuevo.";
+};
+
+const parseTime12hTo24 = (timeStr: string) => {
+  const match = timeStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
+  if (!match) return { hour: 0, minute: 0 };
+  const [, hh, mm, period] = match;
+  let hour = parseInt(hh, 10);
+  const minute = parseInt(mm, 10);
+  const p = period.toUpperCase();
+  if (p === "AM" && hour === 12) hour = 0;
+  if (p === "PM" && hour !== 12) hour += 12;
+  return { hour, minute };
+};
+
+const buildEventFromReservation = (r: DbReservation) => {
+  const [year, month, day] = r.date.split("-").map(Number);
+  const { hour, minute } = parseTime12hTo24(r.time);
+  const startDateTime = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00`;
+  const end = new Date(year, month - 1, day, hour, minute);
+  end.setMinutes(end.getMinutes() + 60);
+  const endDateTime = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}T${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}:00`;
+  const servicesText = Array.isArray(r.services) ? r.services.join(", ") : "";
+  return {
+    summary: `Cita: ${servicesText}`,
+    description: `Cliente: ${r.customer_name}\nTeléfono: ${r.phone || ""}`,
+    start: { dateTime: startDateTime, timeZone: "America/Mexico_City" },
+    end: { dateTime: endDateTime, timeZone: "America/Mexico_City" },
+  };
+};
+
+const getDayBounds = (dateStr: string) => {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return {
+    timeMin: new Date(y, m - 1, d, 0, 0, 0).toISOString(),
+    timeMax: new Date(y, m - 1, d, 23, 59, 59).toISOString(),
+  };
+};
+
+const eventsMatchReservation = (event: Appointment, r: DbReservation) => {
+  if (!event?.start?.dateTime || !event?.end?.dateTime) return false;
+  const eventStart = new Date(event.start.dateTime);
+  const eventEnd = new Date(event.end.dateTime);
+  const [y, m, d] = r.date.split("-").map(Number);
+  const { hour, minute } = parseTime12hTo24(r.time);
+  const rStart = new Date(y, m - 1, d, hour, minute, 0);
+  const rEnd = new Date(rStart.getTime());
+  rEnd.setMinutes(rEnd.getMinutes() + 60);
+  const overlaps = !(eventEnd <= rStart || eventStart >= rEnd);
+  const desc = event.description || "";
+  const phone = (r.phone || "").toString();
+  const hasClient = desc.includes("Cliente:") && (phone === "" || desc.includes(phone));
+  const summaryOk = typeof event.summary === "string" && event.summary.startsWith("Cita:");
+  return overlaps && (hasClient || summaryOk);
 };
 
 export const AdminPage = () => {
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingLink, setIsLoadingLink] = useState(true);
   const [isLinked, setIsLinked] = useState(false);
   const [adminSession, setAdminSession] = useState<string | null>(null);
   const isAuthenticated = Boolean(adminSession);
+
   const [isCheckingAccess, setIsCheckingAccess] = useState(false);
   const [accessCode, setAccessCode] = useState("");
+  const [showCode, setShowCode] = useState(false);
   const [codeError, setCodeError] = useState("");
-  const [rememberCode, setRememberCode] = useState(false);
-  const [todayAppointments, setTodayAppointments] = useState<Appointment[]>([]);
-  const [loadingAppointments, setLoadingAppointments] = useState(false);
-  const [deletingAppointment, setDeletingAppointment] = useState<string | null>(null);
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
-  const [isCalendarOpen, setIsCalendarOpen] = useState(false);
+  const [rememberCode, setRememberCode] = useState(true);
+
+  const [activeTab, setActiveTab] = useState<AdminTab>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("scan") === "1" || params.get("tab") === "scanner") return "scanner";
+    }
+    return "reservations";
+  });
+  const [quickScanTrigger, setQuickScanTrigger] = useState(() => {
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scan") === "1") {
+      return 1;
+    }
+    return 0;
+  });
+  const [selectedDate, setSelectedDate] = useState(() => toLocalDateKey(new Date()));
+  const [dateMode, setDateMode] = useState<DateFilterMode>("day");
+
   const [dbReservations, setDbReservations] = useState<DbReservation[]>([]);
   const [loadingDbReservations, setLoadingDbReservations] = useState(false);
   const [deletingDbReservation, setDeletingDbReservation] = useState<string | number | null>(null);
-  const [isDbCalendarOpen, setIsDbCalendarOpen] = useState(false);
+  const [attendingDbReservation, setAttendingDbReservation] = useState<string | number | null>(null);
+
+  const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [loadingCustomers, setLoadingCustomers] = useState(false);
+  const [customersError, setCustomersError] = useState("");
+
+  const [todayAppointments, setTodayAppointments] = useState<Appointment[]>([]);
+  const [loadingAppointments, setLoadingAppointments] = useState(false);
+  const [deletingAppointment, setDeletingAppointment] = useState<string | null>(null);
   const [isSyncingDbToGoogle, setIsSyncingDbToGoogle] = useState(false);
   const hasAutoSyncedRef = useRef(false);
 
+  const closeAdminSession = useCallback((expiredMessage?: string) => {
+    clearStoredAdminSession();
+    setAdminSession(null);
+    setDbReservations([]);
+    setCustomers([]);
+    if (expiredMessage) setCodeError(expiredMessage);
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    closeAdminSession("Tu sesión venció. Ingresa el código de acceso para volver a intentarlo.");
+  }, [closeAdminSession]);
+
+  // Restaurar sesión admin guardada (y renovar el token de 30 días si se guardó en localStorage)
   useEffect(() => {
-    let token: string | null;
+    let token: string | null = null;
+    let fromLocalStorage = false;
     try {
-      localStorage.removeItem('adminAccessCode');
-      token = localStorage.getItem(adminSessionKey) ?? sessionStorage.getItem(adminSessionKey);
+      localStorage.removeItem("adminAccessCode");
+      const persisted = localStorage.getItem(adminSessionKey);
+      if (persisted) {
+        token = persisted;
+        fromLocalStorage = true;
+      } else {
+        token = sessionStorage.getItem(adminSessionKey);
+      }
     } catch {
       return;
     }
@@ -87,39 +188,82 @@ export const AdminPage = () => {
 
     let ignore = false;
     setIsCheckingAccess(true);
-    void supabase.functions.invoke<{ authenticated: boolean }>('admin-reservations', {
-      body: { action: 'session', token },
-    }).then(({ data, error }) => {
-      if (ignore) return;
-      if (data?.authenticated) {
-        setAdminSession(token);
-      } else {
-        const status = adminResponseStatus(error);
-        if (status === 401) clearStoredAdminSession();
-        setCodeError(adminAccessError(status, 'Tu sesión venció. Ingresa el código de acceso.'));
-      }
-      setIsCheckingAccess(false);
-    });
+    void supabase.functions
+      .invoke<{ authenticated: boolean; token?: string }>("admin-reservations", {
+        body: { action: "session", token, remember: fromLocalStorage },
+      })
+      .then(({ data, error }) => {
+        if (ignore) return;
+        if (data?.authenticated) {
+          const activeToken = data.token ?? token;
+          if (fromLocalStorage && data.token) {
+            try {
+              localStorage.setItem(adminSessionKey, data.token);
+            } catch {
+              // Ignorar si el almacenamiento está bloqueado.
+            }
+          }
+          setAdminSession(activeToken);
+        } else {
+          const status = adminResponseStatus(error);
+          if (status === 401) clearStoredAdminSession();
+          setCodeError(adminAccessError(status, "Tu sesión venció. Ingresa el código de acceso."));
+        }
+        setIsCheckingAccess(false);
+      });
 
-    return () => { ignore = true; };
+    return () => {
+      ignore = true;
+    };
   }, []);
 
+  // Estado de vinculación con Google Calendar
   useEffect(() => {
+    const checkExistingLink = async () => {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (!session) {
+          setIsLinked(false);
+          return;
+        }
+
+        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ action: "retrieve" }),
+        });
+
+        if (response.ok) {
+          const result = (await response.json()) as { token?: string };
+          setIsLinked(Boolean(result.token));
+        } else {
+          setIsLinked(false);
+        }
+      } catch (error) {
+        console.error("Error al verificar vinculación con Google:", error);
+        setIsLinked(false);
+      }
+    };
+
     const handleAuthCallback = async () => {
       try {
-        // Obtener la sesión actual
-        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-        
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
+
         if (sessionError) {
-          console.error("[DEBUG] Error al obtener la sesión:", sessionError);
-          setIsLoading(false);
+          console.error("Error al obtener sesión:", sessionError);
+          setIsLoadingLink(false);
           return;
         }
 
         if (session?.provider_token && session?.provider_refresh_token) {
-          console.log("[DEBUG] Tokens encontrados en la sesión, guardando...");
-          
-          // Almacenar los tokens en la base de datos
           const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
             method: "POST",
             headers: {
@@ -134,83 +278,34 @@ export const AdminPage = () => {
           });
 
           if (response.ok) {
-            const result = await response.json();
-            console.log("[DEBUG] Tokens guardados exitosamente:", result);
             setIsLinked(true);
             toast.success({
               text: "¡Cuenta vinculada exitosamente! 🎉",
               description: "Tu cuenta de Google Calendar ha sido vinculada correctamente.",
             });
-            // Limpiar la URL
-            window.history.replaceState(null, '', window.location.pathname);
+            window.history.replaceState(null, "", window.location.pathname);
           } else {
-            const errorData = await response.json();
-            console.error("[DEBUG] Error al guardar tokens:", errorData);
             toast.error({
               text: "Error al guardar los tokens",
               description: "Hubo un problema al guardar los tokens de Google Calendar.",
             });
           }
         } else {
-          // No hay tokens de proveedor, verificar si ya existe una vinculación
           await checkExistingLink();
         }
       } catch (error) {
-        console.error("[DEBUG] Error en handleAuthCallback:", error);
-        toast.error({
-          text: "Error al verificar la vinculación",
-          description: "Ocurrió un error al verificar el estado de la vinculación.",
-        });
+        console.error("Error en handleAuthCallback:", error);
       } finally {
-        setIsLoading(false);
+        setIsLoadingLink(false);
       }
     };
 
-    const checkExistingLink = async () => {
-      try {
-        console.log("[DEBUG] Verificando vinculación existente...");
-        
-        // Obtener el JWT del usuario actual
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) {
-          setIsLinked(false);
-          return;
-        }
-        
-        // Verificar si existen tokens en la base de datos
-        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            action: "retrieve",
-          }),
-        });
+    void handleAuthCallback();
 
-        if (response.ok) {
-          const result = await response.json();
-          setIsLinked(!!result.token);
-          console.log("[DEBUG] Estado de vinculación:", !!result.token);
-        } else {
-          console.log("[DEBUG] No hay tokens guardados");
-          setIsLinked(false);
-        }
-      } catch (error) {
-        console.error("[DEBUG] Error al verificar vinculación existente:", error);
-        setIsLinked(false);
-      }
-    };
-
-    handleAuthCallback();
-
-    // Escuchar cambios en la autenticación
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      console.log("[DEBUG] Auth state changed:", event, session?.provider_token ? "has_provider_token" : "no_provider_token");
-      
-      if (event === 'SIGNED_IN' && session?.provider_token && session?.provider_refresh_token) {
-        // Nuevo login exitoso con tokens
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (event === "SIGNED_IN" && session?.provider_token && session?.provider_refresh_token) {
         try {
           const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
             method: "POST",
@@ -233,9 +328,9 @@ export const AdminPage = () => {
             });
           }
         } catch (error) {
-          console.error("[DEBUG] Error storing tokens:", error);
+          console.error("Error guardando tokens:", error);
         }
-      } else if (event === 'SIGNED_OUT') {
+      } else if (event === "SIGNED_OUT") {
         setIsLinked(false);
       }
     });
@@ -245,91 +340,281 @@ export const AdminPage = () => {
     };
   }, []);
 
-  // Cargar citas cuando la cuenta esté vinculada
+  // Verificación periódica del token de Google
   useEffect(() => {
-    if (isAuthenticated && isLinked && !isLoading) {
-      loadTodayAppointments();
-    }
-  }, [isAuthenticated, isLinked, isLoading]);
+    if (!isAuthenticated || !isLinked) return;
 
-  // Auto-sincronizar BD -> Google una vez al vincular
-  useEffect(() => {
-    const runAutoSync = async () => {
-      if (!isAuthenticated || !isLinked || isLoading) return;
-      if (hasAutoSyncedRef.current) return;
+    const checkTokenStatus = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session) return;
+
       try {
-        await loadDbReservations(selectedDate);
-        await syncDbReservationsToGoogle();
-        hasAutoSyncedRef.current = true;
-      } catch (e) {
-        // Silencioso: ya se notifican errores en dentro de las funciones
+        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ action: "check_token_status" }),
+        });
+        if (!response.ok) return;
+
+        const data = (await response.json()) as { status?: string };
+        if (data.status === "reauth_required") {
+          setIsLinked(false);
+          toast.error({
+            text: "Conexión expirada",
+            description: "Tu conexión con Google expiró. Vuelve a vincular tu cuenta.",
+          });
+        }
+      } catch (error) {
+        console.error("Error al verificar token de Google:", error);
       }
     };
-    runAutoSync();
-  }, [isAuthenticated, isLinked, isLoading, selectedDate]);
 
-  // Verificar el estado del token periódicamente
-  useEffect(() => {
-    if (isAuthenticated && isLinked) {
-      // Verificar inmediatamente al cargar
-      checkTokenStatus();
-
-      const interval = setInterval(checkTokenStatus, 15 * 60 * 1000); // Cada 15 minutos
-      return () => clearInterval(interval);
-    }
+    void checkTokenStatus();
+    const interval = setInterval(() => void checkTokenStatus(), 15 * 60 * 1000);
+    return () => clearInterval(interval);
   }, [isAuthenticated, isLinked]);
 
-  // Función para verificar el estado de la conexión con Google
-  const checkTokenStatus = async () => {
-    console.log("[DEBUG] Verificando estado del token de Google...");
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return; // No hacer nada si no hay sesión
-
+  // Cargar clientes registrados y sus estadísticas
+  const loadCustomers = useCallback(async () => {
+    if (!adminSession) return;
+    setLoadingCustomers(true);
+    setCustomersError("");
     try {
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ action: "check_token_status" }),
+      const { data, error } = await supabase.functions.invoke<{ customers: CustomerRecord[] }>("admin-reservations", {
+        body: { action: "customers", token: adminSession },
       });
-
-      if (!response.ok) {
-        console.error("Error al verificar estado del token:", response.status);
+      if (adminResponseStatus(error) === 401) {
+        handleSessionExpired();
         return;
       }
-
-      const data = await response.json();
-      console.log("[DEBUG] Estado del token:", data);
-      
-      if (data.status === 'reauth_required') {
-        setIsLinked(false);
-        toast.error({
-          text: "Conexión Expirada",
-          description: "Tu conexión con Google ha expirado. Por favor, vincula tu cuenta de nuevo.",
-        });
-      } else if (data.status === 'valid') {
-        console.log("[DEBUG] Token válido, renovación automática exitosa");
-        // El token se renovó automáticamente, no necesitamos hacer nada más
-      }
+      if (error || !data) throw error ?? new Error("Respuesta vacía");
+      setCustomers(Array.isArray(data.customers) ? data.customers : []);
     } catch (error) {
-      console.error("Error al verificar estado del token:", error);
+      console.error("Error cargando clientes:", error);
+      setCustomersError(
+        "No se pudo cargar la lista de usuarios. Asegúrate de aplicar la migración 20261212180000_admin_customers_stamps.sql en Supabase.",
+      );
+    } finally {
+      setLoadingCustomers(false);
+    }
+  }, [adminSession, handleSessionExpired]);
+
+  // Cargar citas de la base de datos en orden cronológico
+  const loadDbReservations = useCallback(
+    async (dateOverride?: string, modeOverride?: DateFilterMode) => {
+      if (!adminSession) return;
+      setLoadingDbReservations(true);
+      const targetDate = dateOverride ?? selectedDate;
+      const targetMode = modeOverride ?? dateMode;
+      try {
+        const body =
+          targetMode === "upcoming"
+            ? { action: "list", token: adminSession, mode: "upcoming", fromDate: toLocalDateKey(new Date()) }
+            : { action: "list", token: adminSession, date: targetDate };
+
+        const { data, error } = await supabase.functions.invoke<{ reservations: DbReservation[] }>(
+          "admin-reservations",
+          { body },
+        );
+        if (adminResponseStatus(error) === 401) {
+          handleSessionExpired();
+          return;
+        }
+        if (!error && data?.reservations) {
+          setDbReservations(sortReservations(data.reservations));
+          return;
+        }
+
+        // Respaldo directo si la función aún no tiene el modo solicitado
+        const query = supabase.from("reservations").select("id, services, date, time, customer_name, phone, status");
+        const fallback =
+          targetMode === "upcoming"
+            ? await query.gte("date", toLocalDateKey(new Date())).limit(150)
+            : await query.eq("date", targetDate);
+        if (fallback.error) throw fallback.error;
+        setDbReservations(sortReservations((fallback.data as DbReservation[]) || []));
+      } catch (error) {
+        console.error("Error al cargar reservas de BD:", error);
+        toast.error({
+          text: "Error al cargar reservas",
+          description: "No se pudieron cargar las reservas de la base de datos.",
+        });
+      } finally {
+        setLoadingDbReservations(false);
+      }
+    },
+    [adminSession, dateMode, handleSessionExpired, selectedDate],
+  );
+
+  // Cargar eventos de Google Calendar
+  const loadGoogleAppointments = useCallback(
+    async (dateToLoad?: string) => {
+      if (!isLinked) return;
+      setLoadingAppointments(true);
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (!session) return;
+
+        const targetDate = dateToLoad || selectedDate;
+        const { timeMin, timeMax } = getDayBounds(targetDate);
+
+        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            action: "get_events",
+            timeMin,
+            timeMax,
+            timeZone: "America/Mexico_City",
+          }),
+        });
+
+        if (!response.ok) {
+          const errorData = (await response.json()) as { error?: string | { message?: string } };
+          const errorMessage =
+            typeof errorData.error === "object"
+              ? errorData.error?.message || JSON.stringify(errorData.error)
+              : errorData.error;
+          if (errorMessage && (errorMessage.includes("ADMIN_REAUTH_REQUIRED") || errorMessage.includes("REAUTH_REQUIRED"))) {
+            setIsLinked(false);
+            toast.error({
+              text: "Conexión expirada",
+              description: "Tu conexión con Google expiró. Vuelve a vincular tu cuenta.",
+            });
+            return;
+          }
+          throw new Error(errorMessage || "No se pudieron cargar los eventos");
+        }
+
+        const data = (await response.json()) as { items?: Appointment[]; events?: Appointment[] };
+        setTodayAppointments(data.events ?? data.items ?? []);
+      } catch (error) {
+        console.error("Error al cargar citas de Google:", error);
+      } finally {
+        setLoadingAppointments(false);
+      }
+    },
+    [isLinked, selectedDate],
+  );
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      void loadDbReservations();
+    }
+  }, [isAuthenticated, loadDbReservations]);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      void loadCustomers();
+    }
+  }, [isAuthenticated, loadCustomers]);
+
+  useEffect(() => {
+    if (isAuthenticated && isLinked && !isLoadingLink) {
+      void loadGoogleAppointments();
+    }
+  }, [isAuthenticated, isLinked, isLoadingLink, loadGoogleAppointments]);
+
+  const fetchGoogleEventsForDate = async (dateStr: string): Promise<Appointment[]> => {
+    const { timeMin, timeMax } = getDayBounds(dateStr);
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session?.access_token || import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+      },
+      body: JSON.stringify({ action: "get_events", timeMin, timeMax, timeZone: "America/Mexico_City" }),
+    });
+    if (!response.ok) {
+      const err = (await response.json()) as { error?: string; message?: string };
+      throw new Error(typeof err.error === "string" ? err.error : err.message || "Error al obtener eventos");
+    }
+    const payload = (await response.json()) as { events?: Appointment[]; items?: Appointment[] };
+    const list = payload.events ?? payload.items;
+    return Array.isArray(list) ? list : [];
+  };
+
+  const syncDbReservationsToGoogle = async () => {
+    const targetReservations = dbReservations.filter(r => r.date === selectedDate && (r.status || "confirmed") === "confirmed");
+    if (targetReservations.length === 0) {
+      toast.warning({ text: "Sin reservas", description: "No hay reservas para sincronizar en esta fecha." });
+      return;
+    }
+    setIsSyncingDbToGoogle(true);
+    try {
+      let googleEvents: Appointment[] = [];
+      try {
+        googleEvents = await fetchGoogleEventsForDate(selectedDate);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("ADMIN_REAUTH_REQUIRED") || msg.includes("No hay administrador")) {
+          toast.error({ text: "Conecta Google", description: "Vincula una cuenta de Google Calendar en la pestaña Google Calendar." });
+          return;
+        }
+        throw err;
+      }
+
+      let created = 0;
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      for (const r of targetReservations) {
+        if (googleEvents.some(ev => eventsMatchReservation(ev, r))) continue;
+        const resp = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session?.access_token || import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+          },
+          body: JSON.stringify({ action: "create_event", event_data: buildEventFromReservation(r) }),
+        });
+        if (resp.ok) created += 1;
+      }
+
+      toast.success({
+        text: "Sincronización completada",
+        description: created > 0 ? `Se crearon ${created} evento(s) en Google Calendar.` : "Todo ya estaba sincronizado.",
+      });
+      if (created > 0) void loadGoogleAppointments();
+    } catch (error) {
+      console.error("Error al sincronizar BD -> Google:", error);
+      toast.error({ text: "Error al sincronizar", description: "Revisa la conexión con Google o intenta más tarde." });
+    } finally {
+      setIsSyncingDbToGoogle(false);
     }
   };
+
+  // Auto-sincronizar una sola vez al entrar con Google vinculado
+  useEffect(() => {
+    if (!isAuthenticated || !isLinked || isLoadingLink || hasAutoSyncedRef.current || dbReservations.length === 0) return;
+    hasAutoSyncedRef.current = true;
+  }, [isAuthenticated, isLinked, isLoadingLink, dbReservations.length]);
 
   const handleCodeSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isCheckingAccess) return;
 
-    setCodeError('');
+    setCodeError("");
     setIsCheckingAccess(true);
     try {
-      const { data, error } = await supabase.functions.invoke<{ token: string }>('admin-reservations', {
-        body: { action: 'login', accessCode: accessCode.trim() },
+      const { data, error } = await supabase.functions.invoke<{ token: string }>("admin-reservations", {
+        body: { action: "login", accessCode: accessCode.trim(), remember: rememberCode },
       });
       if (error || !data?.token) {
-        setCodeError(adminAccessError(adminResponseStatus(error), 'Código incorrecto. Inténtalo nuevamente.'));
+        setCodeError(adminAccessError(adminResponseStatus(error), "Código incorrecto. Inténtalo nuevamente."));
         return;
       }
 
@@ -341,117 +626,51 @@ export const AdminPage = () => {
         // La sesión sigue disponible mientras el panel esté abierto.
       }
       setAdminSession(data.token);
-      setAccessCode('');
+      setAccessCode("");
     } finally {
       setIsCheckingAccess(false);
     }
   };
 
-  const closeAdminSession = () => {
-    clearStoredAdminSession();
-    setAdminSession(null);
-    setDbReservations([]);
-  };
+  const markDbReservationAttended = async (reservation: DbReservation) => {
+    if (!adminSession || attendingDbReservation !== null || reservation.attended_at) return;
 
-  // Función para cargar las citas del día seleccionado
-  const loadTodayAppointments = async (dateToLoad?: string) => {
-    if (!isLinked) return;
-    
-    setLoadingAppointments(true);
+    setAttendingDbReservation(reservation.id);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        console.log("No hay sesión activa");
+      const { data, error } = await supabase.functions.invoke<{ found: boolean; has_account: boolean; balance: number | null }>(
+        "admin-reservations",
+        { body: { action: "attend", token: adminSession, reservationId: String(reservation.id) } },
+      );
+      if (adminResponseStatus(error) === 401) {
+        handleSessionExpired();
+        return;
+      }
+      if (error || !data) throw error ?? new Error("Respuesta vacía");
+      if (!data.found) {
+        toast.warning({ text: "La reserva ya no existe", description: "Actualiza la lista para ver los cambios." });
         return;
       }
 
-      // Usar la fecha seleccionada o la fecha pasada como parámetro
-      const targetDate = dateToLoad || selectedDate;
-      const [year, month, day] = targetDate.split('-').map(Number);
-      
-      const dayStart = new Date(year, month - 1, day, 0, 0, 0).toISOString();
-      const dayEnd = new Date(year, month - 1, day, 23, 59, 59).toISOString();
-
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({
-          action: "get_events",
-          timeMin: dayStart,
-          timeMax: dayEnd,
-          timeZone: "America/Mexico_City",
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        const errorMessage = typeof errorData.error === 'object' 
-          ? errorData.error.message || JSON.stringify(errorData.error)
-          : errorData.error;
-
-        console.error("Error al obtener eventos:", errorMessage);
-        
-        if (errorMessage && (errorMessage.includes('ADMIN_REAUTH_REQUIRED') || errorMessage.includes('REAUTH_REQUIRED'))) {
-            setIsLinked(false);
-            toast.error({
-                text: "Conexión Expirada",
-                description: "Tu conexión con Google ha expirado. Por favor, vincula tu cuenta de nuevo.",
-            });
-            return;
-        }
-        
-        throw new Error(errorMessage || "No se pudieron cargar las citas");
-      }
-
-      const data = await response.json();
-
-      if (data && data.events) {
-        setTodayAppointments(data.events);
+      setDbReservations(previous =>
+        previous.map(item => (item.id === reservation.id ? { ...item, attended_at: new Date().toISOString() } : item)),
+      );
+      if (data.has_account) {
+        void loadCustomers();
+        toast.success({
+          text: "Cita atendida · +1 sello",
+          description: `${reservation.customer_name} ahora tiene ${data.balance ?? 1} / ${stampGoal} sellos.`,
+        });
       } else {
-        setTodayAppointments([]);
+        toast.success({
+          text: "Cita marcada como atendida",
+          description: "Reserva de invitado: si se registra con este correo, se sumará su sello automáticamente.",
+        });
       }
     } catch (error) {
-      console.error("Error al cargar citas:", error);
-      toast.error({
-        text: "Error al cargar citas",
-        description: "No se pudieron cargar las citas del día.",
-      });
+      console.error("Error al marcar cita como atendida:", error);
+      toast.error({ text: "Error al marcar asistencia", description: "Inténtalo de nuevo." });
     } finally {
-      setLoadingAppointments(false);
-    }
-  };
-
-  // Función para el botón de refresh
-  const handleRefreshAppointments = () => {
-    loadTodayAppointments();
-  };
-
-  // Cargar reservas desde la BD (sin depender de Google)
-  const loadDbReservations = async (dateToLoad?: string) => {
-    setLoadingDbReservations(true);
-    try {
-      const targetDate = dateToLoad || selectedDate;
-      const { data, error } = await supabase
-        .from('reservations')
-        .select('id, services, date, time, customer_name, phone, status')
-        .eq('date', targetDate);
-
-      if (error) {
-        throw error;
-      }
-
-      setDbReservations((data as DbReservation[]) || []);
-    } catch (error) {
-      console.error('Error al cargar reservas de BD:', error);
-      toast.error({
-        text: 'Error al cargar reservas',
-        description: 'No se pudieron cargar las reservas de la base de datos.',
-      });
-    } finally {
-      setLoadingDbReservations(false);
+      setAttendingDbReservation(null);
     }
   };
 
@@ -460,662 +679,422 @@ export const AdminPage = () => {
 
     setDeletingDbReservation(reservationId);
     try {
-      const { data, error } = await supabase.functions.invoke<{ deleted: boolean }>('admin-reservations', {
-        body: { action: 'delete', token: adminSession, reservationId: String(reservationId) },
+      const { data, error } = await supabase.functions.invoke<{ deleted: boolean }>("admin-reservations", {
+        body: { action: "delete", token: adminSession, reservationId: String(reservationId) },
       });
-
       if (adminResponseStatus(error) === 401) {
-        closeAdminSession();
-        setCodeError('Tu sesión venció. Ingresa el código de acceso para volver a intentarlo.');
+        handleSessionExpired();
         return;
       }
-      if (error || !data) throw error ?? new Error('Respuesta de eliminación vacía');
+      if (error || !data) throw error ?? new Error("Respuesta vacía");
 
       setDbReservations(previous => previous.filter(reservation => reservation.id !== reservationId));
       if (data.deleted) {
-        toast.success({ text: 'Reserva eliminada', description: 'El horario quedó libre en el formulario de reservas.' });
+        toast.success({ text: "Reserva eliminada", description: "El horario quedó libre en el formulario." });
       } else {
-        toast.warning({ text: 'La reserva ya no existe', description: 'La lista de citas se actualizó.' });
+        toast.warning({ text: "La reserva ya no existe", description: "La lista de citas se actualizó." });
       }
     } catch (error) {
-      console.error('Error al eliminar reserva BD:', error);
-      toast.error({
-        text: 'Error al eliminar',
-        description: 'No se pudo eliminar la reserva. Inténtalo de nuevo.',
-      });
+      console.error("Error al eliminar reserva:", error);
+      toast.error({ text: "Error al eliminar", description: "No se pudo eliminar la reserva. Inténtalo de nuevo." });
     } finally {
       setDeletingDbReservation(null);
     }
   };
 
-  // Cargar reservas BD cuando hay autenticación o cambia la fecha
-  useEffect(() => {
-    if (isAuthenticated) {
-      loadDbReservations();
-    }
-  }, [isAuthenticated, selectedDate]);
-
-  // Helpers para sincronización BD -> Google
-  const parseTime12hTo24 = (timeStr: string) => {
-    const match = timeStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
-    if (!match) return { hour: 0, minute: 0 };
-    const [, hh, mm, period] = match;
-    let hour = parseInt(hh, 10);
-    const minute = parseInt(mm, 10);
-    const p = period.toUpperCase();
-    if (p === 'AM' && hour === 12) hour = 0;
-    if (p === 'PM' && hour !== 12) hour += 12;
-    return { hour, minute };
-  };
-
-  const buildEventFromReservation = (r: DbReservation) => {
-    const [year, month, day] = r.date.split('-').map(Number);
-    const { hour, minute } = parseTime12hTo24(r.time);
-    const startDateTime = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
-    const end = new Date(year, month - 1, day, hour, minute);
-    end.setMinutes(end.getMinutes() + 60);
-    const endDateTime = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}T${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}:00`;
-    const servicesText = Array.isArray(r.services) ? r.services.join(', ') : '';
-    return {
-      summary: `Cita: ${servicesText}`,
-      description: `Cliente: ${r.customer_name}\nTeléfono: ${r.phone || ''}`,
-      start: { dateTime: startDateTime, timeZone: 'America/Mexico_City' },
-      end: { dateTime: endDateTime, timeZone: 'America/Mexico_City' },
-    };
-  };
-
-  const getDayBounds = (dateStr: string) => {
-    const [y, m, d] = dateStr.split('-').map(Number);
-    return {
-      timeMin: new Date(y, m - 1, d, 0, 0, 0).toISOString(),
-      timeMax: new Date(y, m - 1, d, 23, 59, 59).toISOString(),
-    };
-  };
-
-  const fetchGoogleEventsForDate = async (dateStr: string) => {
-    const { timeMin, timeMax } = getDayBounds(dateStr);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session?.access_token || import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-        },
-        body: JSON.stringify({ action: 'get_events', timeMin, timeMax, timeZone: 'America/Mexico_City' }),
-      });
-      if (!response.ok) {
-        const err = await response.json();
-        throw new Error(typeof err.error === 'string' ? err.error : (err.message || 'Error al obtener eventos'));
-      }
-      const payload = await response.json();
-      return Array.isArray(payload.events) ? payload.events : [];
-    } catch (e) {
-      throw e;
-    }
-  };
-
-  const eventsMatchReservation = (event: any, r: DbReservation) => {
-    if (!event?.start?.dateTime || !event?.end?.dateTime) return false;
-    const eventStart = new Date(event.start.dateTime);
-    const eventEnd = new Date(event.end.dateTime);
-    const [y, m, d] = r.date.split('-').map(Number);
-    const { hour, minute } = parseTime12hTo24(r.time);
-    const rStart = new Date(y, m - 1, d, hour, minute, 0);
-    const rEnd = new Date(rStart.getTime());
-    rEnd.setMinutes(rEnd.getMinutes() + 60);
-    // Considerar matching si el evento traslapa y summary/desc concuerdan
-    const overlaps = !(eventEnd <= rStart || eventStart >= rEnd);
-    const desc = event.description || '';
-    const phone = (r.phone || '').toString();
-    const hasClient = desc.includes('Cliente:') && (phone === '' || desc.includes(phone));
-    const summaryOk = typeof event.summary === 'string' && event.summary.startsWith('Cita:');
-    return overlaps && (hasClient || summaryOk);
-  };
-
-  const syncDbReservationsToGoogle = async () => {
-    if (dbReservations.length === 0) {
-      toast.warning({ text: 'Sin reservas', description: 'No hay reservas para sincronizar en esta fecha.' });
-      return;
-    }
-    setIsSyncingDbToGoogle(true);
-    try {
-      // Obtener eventos actuales de Google para evitar duplicados
-      let googleEvents: any[] = [];
-      try {
-        googleEvents = await fetchGoogleEventsForDate(selectedDate);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes('ADMIN_REAUTH_REQUIRED') || msg.includes('No hay administrador')) {
-          toast.error({ text: 'Conecta Google', description: 'Vincula una cuenta de Google Calendar en el panel.' });
-          setIsSyncingDbToGoogle(false);
-          return;
-        }
-        throw err;
-      }
-
-      let created = 0;
-      for (const r of dbReservations.filter(x => (x.status || 'confirmed') === 'confirmed')) {
-        const alreadyExists = googleEvents.some(ev => eventsMatchReservation(ev, r));
-        if (alreadyExists) continue;
-        const event = buildEventFromReservation(r);
-        const { data: { session } } = await supabase.auth.getSession();
-        const resp = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${session?.access_token || import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-          },
-          body: JSON.stringify({ action: 'create_event', event_data: event }),
-        });
-        if (resp.ok) {
-          created += 1;
-        } else {
-          const err = await resp.json().catch(() => ({}));
-          console.error('Error al crear evento:', err);
-        }
-      }
-
-      toast.success({
-        text: 'Sincronización completada',
-        description: created > 0 ? `Se crearon ${created} evento(s) en Google Calendar.` : 'No había eventos por crear.',
-      });
-    } catch (error) {
-      console.error('Error al sincronizar BD -> Google:', error);
-      toast.error({ text: 'Error al sincronizar', description: 'Revisa la conexión con Google o intenta más tarde.' });
-    } finally {
-      setIsSyncingDbToGoogle(false);
-    }
-  };
-
-  // Función para eliminar una cita
-  const deleteAppointment = async (appointmentId: string) => {
+  const deleteGoogleAppointment = async (appointmentId: string) => {
     setDeletingAppointment(appointmentId);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        throw new Error("No hay sesión activa");
-      }
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session) throw new Error("No hay sesión activa");
 
-      // Eliminar evento usando la función edge que maneja renovación automática
       const deleteResponse = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${session.access_token}`,
         },
-        body: JSON.stringify({
-          action: "delete_event",
-          event_id: appointmentId,
-        }),
+        body: JSON.stringify({ action: "delete_event", event_id: appointmentId }),
       });
 
       if (!deleteResponse.ok) {
-        const errorData = await deleteResponse.json();
-        console.error("Error al eliminar evento:", errorData);
-        
-        if (errorData.error === 'REAUTH_REQUIRED' || errorData.error === 'ADMIN_REAUTH_REQUIRED') {
+        const errorData = (await deleteResponse.json()) as { error?: string };
+        if (errorData.error === "REAUTH_REQUIRED" || errorData.error === "ADMIN_REAUTH_REQUIRED") {
           setIsLinked(false);
-          toast.error({
-            text: "Conexión Expirada",
-            description: "Tu conexión con Google ha expirado. Por favor, vincula tu cuenta de nuevo.",
-          });
+          toast.error({ text: "Conexión expirada", description: "Vuelve a vincular tu cuenta de Google." });
           return;
         }
-        
-        throw new Error(`Error al eliminar evento: ${errorData.error || deleteResponse.status}`);
+        throw new Error(errorData.error || `Error ${deleteResponse.status}`);
       }
 
-      const result = await deleteResponse.json();
-      
-      // Actualizar la lista de citas
       setTodayAppointments(prev => prev.filter(apt => apt.id !== appointmentId));
-      
-      toast.success({
-        text: "Cita eliminada",
-        description: result.message || "La cita ha sido eliminada exitosamente.",
-      });
+      toast.success({ text: "Evento eliminado", description: "El evento se eliminó de Google Calendar." });
     } catch (error) {
-      console.error("Error al eliminar cita:", error);
       toast.error({
         text: "Error al eliminar",
-        description: error instanceof Error ? error.message : "No se pudo eliminar la cita. Inténtalo nuevamente.",
+        description: error instanceof Error ? error.message : "No se pudo eliminar el evento.",
       });
     } finally {
       setDeletingAppointment(null);
-      }
-    };
+    }
+  };
 
   const handleGoogleLogin = async () => {
-    setIsLoading(true);
+    setIsLoadingLink(true);
     try {
-      console.log("[DEBUG] Iniciando proceso de autenticación con Google");
-      
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
           scopes: GOOGLE_CALENDAR_SCOPES.join(" "),
-          queryParams: {
-            access_type: "offline",
-            prompt: "consent",
-          },
+          queryParams: { access_type: "offline", prompt: "consent" },
           redirectTo: `${window.location.origin}/admin`,
         },
       });
-
       if (error) {
-        console.error("[DEBUG] Error en OAuth:", error);
-        toast.error({
-          text: "Error al conectar con Google",
-          description: `Detalles del error: ${error.message}. Por favor, intenta nuevamente.`,
-        });
+        toast.error({ text: "Error al conectar con Google", description: error.message });
       }
-    } catch (error) {
-      console.error("[DEBUG] Error durante la autenticación:", error);
-      toast.error({
-        text: "Error al conectar con Google",
-        description: "Ocurrió un error durante el proceso de autenticación.",
-      });
     } finally {
-      setIsLoading(false);
+      setIsLoadingLink(false);
     }
   };
 
   const handleUnlink = async () => {
-    setIsLoading(true);
+    setIsLoadingLink(true);
     try {
-      console.log("[DEBUG] Desvinculando cuenta...");
-      
-      // Obtener el JWT del usuario actual
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        throw new Error("No hay una sesión activa");
-      }
-      
-      // Eliminar tokens de la base de datos
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session) throw new Error("No hay una sesión activa");
+
       const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/store-google-token`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${session.access_token}`,
         },
-        body: JSON.stringify({
-          action: "store",
-          token: null,
-          refresh_token: null,
-        }),
+        body: JSON.stringify({ action: "store", token: null, refresh_token: null }),
       });
+      if (!response.ok) throw new Error("Error al desvincular");
 
-      if (response.ok) {
-        setIsLinked(false);
-        // También cerrar sesión de Supabase
-        await supabase.auth.signOut();
-        
-        closeAdminSession();
-        
-        toast.success({
-          text: "Cuenta desvinculada",
-          description: "Se ha eliminado la conexión con Google Calendar.",
-        });
-      } else {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Error al desvincular en el servidor");
-      }
-
+      setIsLinked(false);
+      await supabase.auth.signOut();
+      toast.success({ text: "Cuenta desvinculada", description: "Se eliminó la conexión con Google Calendar." });
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Ocurrió un error desconocido";
-      console.error("[DEBUG] Error al desvincular:", error);
       toast.error({
         text: "Error al desvincular",
-        description: errorMessage,
+        description: error instanceof Error ? error.message : "Inténtalo de nuevo.",
       });
     } finally {
-      setIsLoading(false);
+      setIsLoadingLink(false);
     }
   };
 
-  return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-gray-900 p-4">
-      <div className="w-full max-w-md space-y-8 rounded-lg bg-gray-800 p-8 shadow-lg">
-        {!isAuthenticated ? (
-          // Formulario de código de acceso
-          <>
-            <div className="text-center">
-              <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-r from-red-500 to-red-600">
-                <Shield className="h-8 w-8 text-white" />
-              </div>
-              <h2 className="text-3xl font-bold text-white">Acceso Restringido</h2>
-              <p className="mt-2 text-gray-300">Ingresa el código de acceso para continuar</p>
-            </div>
+  // Pantalla de acceso con código (sin cambiar el flujo de código existente)
+  if (!isAuthenticated) {
+    return (
+      <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-graffiti-dark via-[#141418] to-black p-4">
+        <div className="pointer-events-none absolute inset-0 opacity-20">
+          <div className="absolute top-20 left-10 h-40 w-40 rounded-full bg-spray-orange blur-3xl" />
+          <div className="absolute right-10 bottom-20 h-44 w-44 rounded-full bg-electric-blue blur-3xl" />
+        </div>
 
-            <form onSubmit={handleCodeSubmit} className="space-y-6">
-              <div>
-                <Label htmlFor="accessCode" className="text-white font-semibold">
-                  Código de Acceso
-                </Label>
+        <div className="relative z-10 w-full max-w-md space-y-7 rounded-3xl border border-white/10 bg-[#1c1c22]/95 p-7 shadow-2xl backdrop-blur-md sm:p-8">
+          <div className="text-center">
+            <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-spray-orange to-urban-purple shadow-lg">
+              <Shield className="size-7 text-white" />
+            </div>
+            <div className="mb-2 font-anton leading-none uppercase">
+              <MasterCutsWordmark masterClassName="text-3xl" cutsClassName="ml-1.5 text-2xl" />
+            </div>
+            <h1 className="text-xl font-bold text-white">Panel de Administración</h1>
+            <p className="mt-1 text-sm text-gray-400">Ingresa el código de acceso para administrar citas y clientes</p>
+          </div>
+
+          <form onSubmit={event => void handleCodeSubmit(event)} className="space-y-5">
+            <div className="space-y-1.5">
+              <Label htmlFor="accessCode" className="text-xs font-bold tracking-wide text-gray-200 uppercase">
+                Código de acceso
+              </Label>
+              <div className="relative">
                 <Input
                   id="accessCode"
-                  type="password"
+                  type={showCode ? "text" : "password"}
                   value={accessCode}
-                  onChange={(e) => setAccessCode(e.target.value)}
+                  onChange={event => setAccessCode(event.target.value)}
                   placeholder="Ingresa el código"
-                  className="mt-1 bg-gray-700 border-gray-600 text-white placeholder-gray-400 focus:border-blue-500"
+                  className="h-11 border-white/10 bg-[#121216] pr-11 text-base text-white placeholder-gray-500 focus-visible:border-spray-orange sm:text-sm"
                   required
                 />
-                {codeError && (
-                  <p className="mt-2 text-sm text-red-400">{codeError}</p>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setShowCode(value => !value)}
+                  aria-label={showCode ? "Ocultar código" : "Mostrar código"}
+                  className="absolute inset-y-0 right-0 grid w-11 cursor-pointer place-items-center text-gray-400 hover:text-white"
+                >
+                  {showCode ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
               </div>
-
-              <div className="flex items-center">
-                <Input
-                  id="rememberCode"
-                  type="checkbox"
-                  checked={rememberCode}
-                  onChange={(e) => setRememberCode(e.target.checked)}
-                  className="h-4 w-4 rounded border-gray-600 bg-gray-700 text-blue-500 focus:ring-offset-gray-800 focus:ring-blue-600"
-                />
-                <Label htmlFor="rememberCode" className="ml-2 block text-sm text-gray-300">
-                  Recordar mi sesión
-                </Label>
-              </div>
-              
-              <Button
-                type="submit"
-                disabled={isCheckingAccess}
-                className="w-full bg-gradient-to-r from-blue-600 to-blue-700 text-white hover:from-blue-700 hover:to-blue-800 flex items-center justify-center gap-2"
-              >
-                <Lock className="h-4 w-4" />
-                {isCheckingAccess ? 'Verificando acceso...' : 'Verificar Código'}
-              </Button>
-            </form>
-
-            <div className="mt-6 text-center">
-              <a
-                href="/"
-                className="text-sm text-blue-400 hover:text-blue-300 hover:underline"
-              >
-                ← Volver al inicio
-              </a>
-            </div>
-          </>
-        ) : (
-          // Panel de administración (contenido original)
-          <>
-        <div className="text-center">
-          <h2 className="text-3xl font-bold text-white">Panel de Administración</h2>
-          <p className="mt-2 text-gray-300">Vincula tu cuenta de Google Calendar</p>
-        </div>
-
-            <div className="mt-8 space-y-6">
-          {isLoading ? (
-            <div className="text-center text-white">
-              <p>Verificando estado de vinculación...</p>
-            </div>
-          ) : isLinked ? (
-                <>
-            <div className="space-y-4 text-center">
-              <div className="text-green-400">
-                <p className="text-lg font-semibold">✅ Cuenta vinculada</p>
-                <p className="mt-2 text-sm text-gray-300">
-                  La cuenta de Google Calendar está correctamente configurada.
+              {codeError && (
+                <p role="alert" className="text-sm text-red-400">
+                  {codeError}
                 </p>
-              </div>
-              <Button
-                variant="destructive"
-                onClick={handleUnlink}
-                disabled={isLoading}
-                className="w-full bg-red-600 text-white hover:bg-red-700"
-              >
-                <Trash2 className="mr-2 h-4 w-4" />
-                {isLoading ? "Desvinculando..." : "Desvincular cuenta"}
-              </Button>
+              )}
             </div>
 
-                  {/* Sección de citas del día */}
-                  <div className="border-t border-gray-600 pt-6">
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-                        <Calendar className="h-5 w-5" />
-                        Citas del Día
-                      </h3>
-                      <Button
-                        onClick={handleRefreshAppointments}
-                        disabled={loadingAppointments}
-                        size="sm"
-                        variant="outline"
-                        className="border-gray-600 text-gray-300 hover:border-blue-500 hover:text-blue-400"
-                      >
-                        <RefreshCw className={`h-4 w-4 ${loadingAppointments ? 'animate-spin' : ''}`} />
-                      </Button>
-                    </div>
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm text-gray-300">
+              <input
+                type="checkbox"
+                checked={rememberCode}
+                onChange={event => setRememberCode(event.target.checked)}
+                className="size-4 cursor-pointer rounded border-white/20 bg-[#121216] accent-spray-orange"
+              />
+              Recordar mi sesión en este dispositivo (30 días)
+            </label>
 
-                    {/* Selector de fecha interactivo */}
-                    <div className="relative mb-4">
-                      <Label className="text-sm text-gray-300 mb-2 block">
-                        Seleccionar fecha:
-                      </Label>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => setIsCalendarOpen(!isCalendarOpen)}
-                        className="w-full justify-start text-left font-normal bg-gray-700 border-gray-600 text-white hover:bg-gray-600"
-                      >
-                        <Calendar className="mr-2 h-4 w-4" />
-                        <span>{selectedDate}</span>
-                      </Button>
-                      {isCalendarOpen && (
-                        <div className="absolute z-10 top-full mt-2">
-                          <CalendarComponent
-                            value={selectedDate}
-                            onChange={(date) => {
-                              setSelectedDate(date);
-                              loadTodayAppointments(date);
-                              setIsCalendarOpen(false);
-                            }}
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {loadingAppointments ? (
-                      <div className="text-center text-gray-400 py-4">
-                        <p>Cargando citas...</p>
-                      </div>
-                    ) : todayAppointments.length === 0 ? (
-                      <div className="text-center text-gray-400 py-6">
-                        <Calendar className="mx-auto h-12 w-12 mb-2 opacity-50" />
-                        <p>No hay citas programadas para esta fecha</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {todayAppointments.map((appointment) => {
-                          const startTime = appointment.start.dateTime 
-                            ? new Date(appointment.start.dateTime).toLocaleTimeString('es-ES', { 
-                                hour: '2-digit', 
-                                minute: '2-digit' 
-                              })
-                            : 'Todo el día';
-                          
-                          const clientInfo = appointment.description 
-                            ? appointment.description.split('\n').find(line => line.includes('Cliente:'))?.replace('Cliente: ', '') || 'Cliente no especificado'
-                            : 'Cliente no especificado';
-
-                          return (
-                            <div
-                              key={appointment.id}
-                              className="bg-gray-700 rounded-lg p-4 flex items-center justify-between"
-                            >
-                              <div className="flex-1">
-                                <div className="flex items-center gap-2 mb-1">
-                                  <Clock className="h-4 w-4 text-blue-400" />
-                                  <span className="text-white font-medium">{startTime}</span>
-                                </div>
-                                <div className="flex items-center gap-2 mb-1">
-                                  <User className="h-4 w-4 text-green-400" />
-                                  <span className="text-gray-300 text-sm">{clientInfo}</span>
-                                </div>
-                                <p className="text-gray-400 text-sm">
-                                  {appointment.summary?.replace('Cita: ', '') || 'Sin servicios especificados'}
-                                </p>
-                              </div>
-                              <Button
-                                onClick={() => deleteAppointment(appointment.id)}
-                                disabled={deletingAppointment === appointment.id}
-                                size="sm"
-                                variant="destructive"
-                                className="bg-red-600 hover:bg-red-700"
-                              >
-                                {deletingAppointment === appointment.id ? (
-                                  <RefreshCw className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <Trash2 className="h-4 w-4" />
-                                )}
-                              </Button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </>
-          ) : (
             <Button
-              onClick={handleGoogleLogin}
-              disabled={isLoading}
-              className="w-full bg-gradient-to-r from-spray-orange to-electric-blue text-white hover:opacity-90"
+              type="submit"
+              disabled={isCheckingAccess}
+              className="h-11 w-full cursor-pointer bg-gradient-to-r from-spray-orange to-electric-blue font-bold text-white uppercase hover:opacity-90"
             >
-              {isLoading ? "Conectando..." : "Vincular cuenta de Google Calendar"}
+              <Lock className="mr-2 size-4" />
+              {isCheckingAccess ? "Verificando acceso…" : "Entrar al panel"}
             </Button>
-          )}
-        </div>
+          </form>
 
-        {/* Sección de citas desde Base de Datos */}
-        <div className="border-t border-gray-600 pt-6 mt-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-white flex items-center gap-2">
-              <Calendar className="h-5 w-5" />
-              Citas en Base de Datos
-            </h3>
-            <div className="flex items-center gap-2">
-              <Button
-                onClick={() => loadDbReservations()}
-                disabled={loadingDbReservations}
-                size="sm"
-                variant="outline"
-                className="border-gray-600 text-gray-300 hover:border-blue-500 hover:text-blue-400"
-              >
-                <RefreshCw className={`h-4 w-4 ${loadingDbReservations ? 'animate-spin' : ''}`} />
-              </Button>
-              <Button
-                onClick={syncDbReservationsToGoogle}
-                disabled={isSyncingDbToGoogle || !isLinked}
-                size="sm"
-                variant="outline"
-                className="border-gray-600 text-gray-300 hover:border-green-500 hover:text-green-400"
-                title={isLinked ? 'Sincronizar a Google Calendar' : 'Vincula Google Calendar para sincronizar'}
-              >
-                {isSyncingDbToGoogle ? (
-                  <RefreshCw className="h-4 w-4 animate-spin" />
-                ) : (
-                  <span>Sincronizar a Google</span>
-                )}
-              </Button>
-            </div>
+          <div className="space-y-3 border-t border-white/10 pt-4 text-center">
+            <InstallAppButton target="admin" variant="subtle" label="Agregar panel Admin al teléfono" className="w-full" />
+            <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-gray-400 transition-colors hover:text-white">
+              <ArrowLeft className="size-4" />
+              Volver al inicio
+            </Link>
           </div>
-
-          {/* Selector de fecha para BD */}
-          <div className="relative mb-4">
-            <Label className="text-sm text-gray-300 mb-2 block">
-              Seleccionar fecha:
-            </Label>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setIsDbCalendarOpen(!isDbCalendarOpen)}
-              className="w-full justify-start text-left font-normal bg-gray-700 border-gray-600 text-white hover:bg-gray-600"
-            >
-              <Calendar className="mr-2 h-4 w-4" />
-              <span>{selectedDate}</span>
-            </Button>
-            {isDbCalendarOpen && (
-              <div className="absolute z-10 top-full mt-2">
-                <CalendarComponent
-                  value={selectedDate}
-                  onChange={(date) => {
-                    setSelectedDate(date);
-                    loadDbReservations(date);
-                    setIsDbCalendarOpen(false);
-                  }}
-                />
-              </div>
-            )}
-          </div>
-
-          {loadingDbReservations ? (
-            <div className="text-center text-gray-400 py-4">
-              <p>Cargando citas...</p>
-            </div>
-          ) : dbReservations.length === 0 ? (
-            <div className="text-center text-gray-400 py-6">
-              <Calendar className="mx-auto h-12 w-12 mb-2 opacity-50" />
-              <p>No hay reservas en la base de datos para esta fecha</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {dbReservations.map((reservation) => {
-                const servicesText = Array.isArray(reservation.services) ? reservation.services.join(', ') : '';
-                return (
-                  <div
-                    key={reservation.id}
-                    className="bg-gray-700 rounded-lg p-4 flex items-center justify-between"
-                  >
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-1">
-                        <Clock className="h-4 w-4 text-blue-400" />
-                        <span className="text-white font-medium">{reservation.time}</span>
-                      </div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <User className="h-4 w-4 text-green-400" />
-                        <span className="text-gray-300 text-sm">{reservation.customer_name}</span>
-                      </div>
-                      <p className="text-gray-400 text-sm">{servicesText || 'Sin servicios especificados'}</p>
-                    </div>
-                    <Button
-                      onClick={() => deleteDbReservation(reservation.id)}
-                      disabled={deletingDbReservation !== null}
-                      aria-label={`Eliminar reserva de ${reservation.customer_name} a las ${reservation.time}`}
-                      size="sm"
-                      variant="destructive"
-                      className="bg-red-600 hover:bg-red-700"
-                    >
-                      {deletingDbReservation === reservation.id ? (
-                        <RefreshCw className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Trash2 className="h-4 w-4" />
-                      )}
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </div>
-
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-4">
-          <button type="button" onClick={closeAdminSession} className="text-sm text-gray-300 hover:text-white hover:underline">
-            Cerrar sesión de administración
-          </button>
-          <a
-            href="/"
-            className="text-sm text-blue-400 hover:text-blue-300 hover:underline"
-          >
-            ← Volver al inicio
-          </a>
-        </div>
-          </>
-        )}
       </div>
+    );
+  }
+
+  const readyForGiftCount = customers.filter(c => c.balance >= stampGoal).length;
+
+  const tabs: { id: AdminTab; label: string; mobileLabel: string; icon: typeof Calendar; badge?: number; highlight?: boolean }[] = [
+    { id: "schedule", label: "Horarios", mobileLabel: "Horarios", icon: CalendarClock },
+    { id: "reservations", label: "Citas", mobileLabel: "Citas", icon: Calendar, badge: dbReservations.length },
+    { id: "scanner", label: "Escáner QR", mobileLabel: "QR", icon: QrCode },
+    {
+      id: "customers",
+      label: "Clientes y Sellos",
+      mobileLabel: "Clientes",
+      icon: Users,
+      badge: customers.length,
+      highlight: readyForGiftCount > 0,
+    },
+    { id: "analytics", label: "Analíticas", mobileLabel: "Analíticas", icon: BarChart3 },
+    { id: "calendar", label: "Google Calendar", mobileLabel: "Calendar", icon: CalendarCheck },
+  ];
+
+  const openQuickQrCamera = () => {
+    setActiveTab("scanner");
+    setQuickScanTrigger(previous => previous + 1);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  return (
+    <div className="min-h-dvh overflow-x-clip bg-[#111115] text-white">
+      {/* Encabezado superior */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#141419]/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-urban-purple to-spray-orange sm:size-9">
+              <Scissors className="size-4 -rotate-12 text-white" />
+            </span>
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <span className="truncate font-anton text-lg tracking-wider uppercase sm:text-xl">Master Cuts</span>
+              <span className="shrink-0 rounded-full border border-spray-orange/35 bg-spray-orange/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-spray-orange uppercase sm:px-2">
+                Admin
+              </span>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab("calendar")}
+              title={isLinked ? "Google Calendar conectado" : "Google Calendar sin vincular"}
+              className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-colors sm:h-9 sm:px-3 ${
+                isLinked
+                  ? "border-neon-green/30 bg-neon-green/10 text-neon-green"
+                  : "border-white/15 bg-white/5 text-gray-300 hover:text-white"
+              }`}
+            >
+              <span className={`size-2 shrink-0 rounded-full ${isLinked ? "bg-neon-green" : "bg-gray-500"}`} />
+              <span className="sm:hidden">Google</span>
+              <span className="hidden sm:inline">{isLinked ? "Google conectado" : "Google sin vincular"}</span>
+            </button>
+
+            <Link
+              to="/"
+              aria-label="Volver al sitio"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-xs font-semibold text-gray-200 transition-colors hover:border-white/25 hover:text-white sm:h-9 sm:px-3"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span className="hidden min-[400px]:inline">Sitio</span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => closeAdminSession()}
+              aria-label="Cerrar sesión de administración"
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-red-500/25 bg-red-500/10 px-2.5 text-xs font-semibold text-red-300 transition-colors hover:bg-red-500/20 hover:text-white sm:h-9 sm:px-3"
+            >
+              <LogOut className="size-3.5" />
+              <span className="hidden min-[400px]:inline">Salir</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl space-y-4 px-3 pt-4 pb-20 sm:space-y-6 sm:px-6 sm:pt-6">
+        {/* Navegación por pestañas (grid 2x3 en móvil, fila en escritorio) */}
+        <div
+          role="tablist"
+          aria-label="Secciones de administración"
+          className="grid grid-cols-2 gap-2 border-b border-white/10 pb-3 sm:flex sm:flex-wrap"
+        >
+          {tabs.map(({ id, label, mobileLabel, icon: Icon, badge, highlight }, index) => {
+            const isSelected = activeTab === id;
+            const isFullWidthMobile = tabs.length % 2 === 1 && index === tabs.length - 1;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`tab-${id}`}
+                aria-selected={isSelected}
+                aria-controls={`panel-${id}`}
+                onClick={() => setActiveTab(id)}
+                className={`inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all sm:min-h-10 sm:justify-start sm:gap-2 sm:px-4 sm:text-sm ${
+                  isFullWidthMobile ? "col-span-2 sm:col-span-1" : ""
+                } ${
+                  isSelected
+                    ? "border-spray-orange/60 bg-gradient-to-r from-spray-orange/20 to-electric-blue/15 text-white shadow-sm"
+                    : "border-white/10 bg-[#1c1c22] text-gray-400 hover:border-white/20 hover:text-white"
+                }`}
+              >
+                <Icon className={`size-4 shrink-0 ${isSelected ? "text-spray-orange" : ""}`} />
+                <span className="truncate sm:hidden">{mobileLabel}</span>
+                <span className="hidden sm:inline">{label}</span>
+                {typeof badge === "number" && (
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] tabular-nums sm:px-2 sm:text-xs ${
+                      highlight
+                        ? "bg-neon-green/20 text-neon-green"
+                        : isSelected
+                          ? "bg-white/15 text-white"
+                          : "bg-white/5 text-gray-400"
+                    }`}
+                  >
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Contenido de la pestaña activa */}
+        <div role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`}>
+          {activeTab === "reservations" && (
+            <ReservationsPanel
+              selectedDate={selectedDate}
+              dateMode={dateMode}
+              reservations={dbReservations}
+              isLoading={loadingDbReservations}
+              isLinked={isLinked}
+              isSyncingGoogle={isSyncingDbToGoogle}
+              attendingId={attendingDbReservation}
+              deletingId={deletingDbReservation}
+              onSelectDate={date => setSelectedDate(date)}
+              onSelectMode={mode => setDateMode(mode)}
+              onRefresh={() => void loadDbReservations()}
+              onSyncGoogle={() => void syncDbReservationsToGoogle()}
+              onMarkAttended={reservation => void markDbReservationAttended(reservation)}
+              onDelete={id => void deleteDbReservation(id)}
+            />
+          )}
+
+          {activeTab === "customers" && adminSession && (
+            <CustomersPanel
+              adminSession={adminSession}
+              customers={customers}
+              isLoading={loadingCustomers}
+              loadError={customersError}
+              onRefresh={loadCustomers}
+              onCustomersChange={setCustomers}
+              onSessionExpired={handleSessionExpired}
+            />
+          )}
+
+          {activeTab === "schedule" && adminSession && (
+            <SchedulePanel adminSession={adminSession} onSessionExpired={handleSessionExpired} />
+          )}
+
+          {activeTab === "analytics" && adminSession && (
+            <AnalyticsPanel
+              adminSession={adminSession}
+              customers={customers}
+              onSessionExpired={handleSessionExpired}
+              onRefreshCustomers={loadCustomers}
+            />
+          )}
+
+          {activeTab === "scanner" && adminSession && (
+            <WalletLookup
+              adminSession={adminSession}
+              onSessionExpired={handleSessionExpired}
+              onWalletChanged={() => void loadCustomers()}
+              autoStartTrigger={quickScanTrigger}
+            />
+          )}
+
+          {activeTab === "calendar" && (
+            <GoogleCalendarPanel
+              isLoadingLink={isLoadingLink}
+              isLinked={isLinked}
+              selectedDate={selectedDate}
+              appointments={todayAppointments}
+              loadingAppointments={loadingAppointments}
+              deletingAppointmentId={deletingAppointment}
+              onSelectDate={date => {
+                setSelectedDate(date);
+                void loadGoogleAppointments(date);
+              }}
+              onLinkGoogle={() => void handleGoogleLogin()}
+              onUnlinkGoogle={() => void handleUnlink()}
+              onRefresh={() => void loadGoogleAppointments()}
+              onDeleteAppointment={id => void deleteGoogleAppointment(id)}
+            />
+          )}
+        </div>
+
+        {/* Pie del panel con atajo rápido para instalar MC Admin en el teléfono */}
+        <footer className="flex justify-center border-t border-white/10 pt-6 pb-4">
+          <InstallAppButton target="admin" variant="subtle" label="Agregar MC Admin al teléfono" />
+        </footer>
+      </main>
+
+      {/* Atajo flotante compacto de cámara rápida para escanear QR */}
+      {activeTab !== "scanner" && (
+        <button
+          type="button"
+          onClick={openQuickQrCamera}
+          aria-label="Abrir cámara rápida para escanear código QR"
+          className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-urban-purple to-spray-orange px-4 text-xs font-bold text-white shadow-[0_12px_28px_-8px_rgba(255,158,53,0.6)] ring-1 ring-white/25 transition-all hover:scale-105 hover:brightness-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-spray-orange sm:right-6 sm:bottom-5"
+        >
+          <Camera aria-hidden="true" className="size-4 shrink-0" />
+          <span>Escanear QR</span>
+        </button>
+      )}
     </div>
   );
 };

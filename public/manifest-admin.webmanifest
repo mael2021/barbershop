@@ -1,0 +1,48 @@
+{
+  "id": "/admin",
+  "name": "Master Cuts Admin",
+  "short_name": "MC Admin",
+  "description": "Panel de administración de citas, clientes y sellos de Master Cuts Barbería.",
+  "start_url": "/admin",
+  "scope": "/admin",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#111115",
+  "theme_color": "#141419",
+  "lang": "es-MX",
+  "icons": [
+    {
+      "src": "/icons/admin-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/admin-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/admin-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Escanear QR rápido",
+      "short_name": "Escanear QR",
+      "description": "Abre directo la cámara para escanear la tarjeta de un cliente",
+      "url": "/admin?scan=1",
+      "icons": [
+        {
+          "src": "/icons/admin-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}
